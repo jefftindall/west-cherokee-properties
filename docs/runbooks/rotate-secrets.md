@@ -116,17 +116,7 @@ terraform apply tfplan
 | `SQL-ADMIN-PASSWORD` | terraform | terraform | Rotate SQL login, then rewrite connection string |
 | `SQL-CONNECTION-STRING` | terraform | terraform | Must match `wcpadmin` password on `sql-wcp-<env>.database.windows.net` |
 
-`AAD_CLIENT_ID` / `AAD_CLIENT_SECRET` are set by env Terraform from the Entra app (also stored as `AAD-CLIENT-ID` / `AAD-CLIENT-SECRET` in the env vault). Do not set them by hand — the next apply would overwrite. Copy only the webhook signing secret onto the Static Web App **without** printing. Do not `set -x`.
-
-```bash
-# Staging — repeat for prod: swa-wcp-prod, rg-wcp-prod, kv-wcp-prod
-az staticwebapp appsettings set \
-  --name swa-wcp-staging \
-  --resource-group rg-wcp-staging \
-  --output none \
-  --setting-names \
-    STRIPE_WEBHOOK_SECRET="$(az keyvault secret show --vault-name kv-wcp-staging --name STRIPE-WEBHOOK-SECRET --query value -o tsv)"
-```
+`AAD_CLIENT_ID` / `AAD_CLIENT_SECRET` are set by env Terraform from the Entra app (also stored as `AAD-CLIENT-ID` / `AAD-CLIENT-SECRET` in the env vault). Do not set them by hand — the next apply would overwrite. `STRIPE_WEBHOOK_SECRET` works the same way: store the signing secret in the env vault, then re-apply the env stack (manual `CD: main` dispatch). Setting it on the Static Web App by hand does not last, because the next apply removes it.
 
 ### Entra SWA client secret
 

@@ -91,12 +91,13 @@ resource "azurerm_static_web_app" "main" {
     ACS_EMAIL_SENDER             = data.azurerm_key_vault_secret.acs_email_sender.value
     SENT_API_KEY                 = data.azurerm_key_vault_secret.sent_api_key.value
     ALERT_PHONE                  = data.azurerm_key_vault_secret.alert_phone.value
-    SENT_SANDBOX                 = var.environment == "prod" ? "false" : "true"
+    SENT_SANDBOX                 = var.sent_sandbox ? "true" : "false"
     ALLOWED_USER_IDS             = data.azurerm_key_vault_secret.allowed_user_ids.value
     AAD_CLIENT_ID                = azuread_application.swa.client_id
     AAD_CLIENT_SECRET            = azuread_application_password.swa.value
     SQL_CONNECTION_STRING        = azurerm_key_vault_secret.sql_connection_string.value
     STRIPE_SECRET_KEY            = data.azurerm_key_vault_secret.stripe_secret_key.value
+    STRIPE_WEBHOOK_SECRET        = azurerm_key_vault_secret.stripe_webhook_secret.value
     RENT_PAYMENTS_ENABLED        = var.rent_payments_enabled ? "true" : "false"
     RENT_COMMUNICATIONS_ENABLED  = var.rent_communications_enabled ? "true" : "false"
     RENT_COMMUNICATIONS_PREVIEW  = var.rent_communications_preview ? "true" : "false"
@@ -106,6 +107,13 @@ resource "azurerm_static_web_app" "main" {
   }
 
   tags = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = var.environment == "prod" || var.sent_sandbox || var.rent_communications_preview
+      error_message = "Outside prod, set sent_sandbox or rent_communications_preview so test texts cannot reach tenants."
+    }
+  }
 }
 
 resource "azurerm_role_assignment" "swa_kv_secrets" {

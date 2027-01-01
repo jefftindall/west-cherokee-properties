@@ -80,6 +80,12 @@ variable "rent_communications_preview" {
   default = false
 }
 
+variable "sent_sandbox" {
+  type        = bool
+  default     = false
+  description = "When true, Sent accepts SMS requests but delivers nothing. Leave false outside prod only while rent_communications_preview is true, which sends tenant SMS to ALERT_PHONE."
+}
+
 variable "rent_jobs_schedule_enabled" {
   type        = bool
   default     = false

@@ -107,7 +107,7 @@ Suggested PR sequence: OP-01–04 → OP-05–09 → OP-10–12 → OP-13–14 �
 
 **Portal payments:** tenants choose the amount on `/portal/invoices`, never in Stripe. Minimum $100 (or the full balance when it is under $100), maximum the balance not already processing. The page and the due/grace emails (and SMS twins) state that the $50 late fee is added unless the full balance is paid by the end of the grace period.
 
-**Feature flags:** `RENT_PAYMENTS_ENABLED` (online payment), `RENT_COMMUNICATIONS_ENABLED` / `RENT_COMMUNICATIONS_PREVIEW` (auto scheduler + preview inbox). One-off staff sends use ACS/Sent without requiring `ENABLED`; preview redirects email to `CONTACT_NOTIFY_EMAIL` and SMS to `ALERT_PHONE`. Staging sets `SENT_SANDBOX=true`.
+**Feature flags:** `RENT_PAYMENTS_ENABLED` (online payment), `RENT_COMMUNICATIONS_ENABLED` / `RENT_COMMUNICATIONS_PREVIEW` (auto scheduler + preview inbox). One-off staff sends use ACS/Sent without requiring `ENABLED`; preview redirects email to `CONTACT_NOTIFY_EMAIL` and SMS to `ALERT_PHONE`. Staging sets `SENT_SANDBOX=false` with preview on, so test texts are really delivered, but only to `ALERT_PHONE`.
 
 **Hosting:** timers cannot run on SWA managed Functions (HTTP triggers only). All timers live in `api/src/jobs/` and deploy to the standalone jobs Function App ([rent-jobs.md](../runbooks/rent-jobs.md)). Prefer adding steps to an existing daily run over new timers: each separate run wakes Azure SQL serverless for another 60-minute auto-pause window. Future timers (OP-15 digest, OP-17 monitor) follow the same pattern.
 
