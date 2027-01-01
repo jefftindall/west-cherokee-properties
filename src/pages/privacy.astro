@@ -1,0 +1,41 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { site } from '../lib/site';
+---
+
+<BaseLayout title="Privacy policy" description="What West Cherokee Properties collects, why, and who can see it.">
+  <article class="mx-auto max-w-3xl px-4 py-16">
+    <h1 class="font-display text-5xl text-pine">Privacy policy</h1>
+    <p class="mt-3 text-sm text-muted">Effective January 1, 2027</p>
+    <div class="prose-site mt-8 space-y-4">
+      <h2 class="font-display text-2xl text-pine">What we collect</h2>
+      <ul class="list-disc space-y-1 pl-6">
+        <li>Contact form: your name, email, and message.</li>
+        <li>Rental application: your name, email, phone, move-in date, household size, and any notes you add. We do not ask for a Social Security number on that form.</li>
+        <li>Residents: lease details, household members, rent charges, payments, service requests, and the messages we send you.</li>
+        <li>Your choices about automatic emails and texts, including when and how you made them.</li>
+        <li>Basic technical logs that help us keep the site working and secure.</li>
+      </ul>
+      <h2 class="font-display text-2xl text-pine">How we use it</h2>
+      <p>We use it to answer you, review applications, manage leases, collect rent, handle repairs, and send the messages you agreed to. We do not sell it.</p>
+      <h2 class="font-display text-2xl text-pine">Who else handles it</h2>
+      <p>
+        We use service providers to run the site: Microsoft Azure for hosting, sign-in, and email; Stripe for online payments; Sent for text
+        messages; and Cloudflare to block spam. Property pages show Google maps. Card and bank details go to Stripe, and we do not store them.
+        We may also share information when the law requires it or to enforce a lease.
+      </p>
+      <h2 class="font-display text-2xl text-pine">Text messages</h2>
+      <p>
+        We do not sell or share your mobile number, or your consent to receive texts, with third parties or affiliates for their marketing.
+        Only the providers that deliver our texts receive your number. See the <a href="/terms">text message program terms</a>.
+      </p>
+      <h2 class="font-display text-2xl text-pine">Your choices</h2>
+      <p>
+        You can change your answer about automatic messages in the <a href="/portal">resident portal</a> or by contacting us. You can also ask
+        us to show or correct the information we hold about you. We keep lease and payment records for as long as we need them for legal and tax reasons.
+      </p>
+      <h2 class="font-display text-2xl text-pine">Contact</h2>
+      <p>Email <a href={`mailto:${site.email}`}>{site.email}</a> or call <a href={`tel:${site.phoneTel}`}>{site.phoneLabel}</a>.</p>
+    </div>
+  </article>
+</BaseLayout>

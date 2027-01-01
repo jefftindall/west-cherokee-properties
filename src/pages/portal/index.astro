@@ -9,6 +9,11 @@ import PortalNav from '../../components/PortalNav.astro';
     <h1 class="font-display text-4xl text-pine">Resident portal</h1>
     <div id="portal-errors" class="mt-4"></div>
     <p id="portal-status" class="mt-4 text-muted"></p>
+    <div id="consent-card" class="mt-8 hidden rounded-lg border border-line bg-panel p-5">
+      <h2 class="font-display text-xl text-pine">Email and text messages</h2>
+      <p id="consent-summary" class="mt-2 text-sm text-muted"></p>
+      <button id="consent-open" class="btn-secondary mt-4" type="button">Choose how we contact you</button>
+    </div>
     <div class="mt-8 grid gap-4">
       <a class="rounded-lg border border-line bg-panel p-5 no-underline" href="/portal/lease">Lease</a>
       <a class="rounded-lg border border-line bg-panel p-5 no-underline" href="/portal/invoices">Invoices and receipts</a>
@@ -21,6 +26,7 @@ import PortalNav from '../../components/PortalNav.astro';
       bindApiFetchStatus,
       clearLoading,
       renderLoading,
+      setButtonBusy,
       showApiExhaustedBanner,
       showErrorBanner,
     } from '../../lib/uiFeedback.ts';
@@ -39,6 +45,14 @@ import PortalNav from '../../components/PortalNav.astro';
         if (!el) return;
         if (res.ok && json.person) {
           el.textContent = `Signed in as ${json.person.email}.`;
+          const answered = json.person.emailConsentStatus || json.person.smsConsentStatus;
+          const summary = document.getElementById('consent-summary');
+          if (summary) {
+            summary.textContent = answered
+              ? 'You have told us how we may contact you. You can change your answer at any time.'
+              : 'Please tell us whether we may send you rent invoices and reminders by email, text, or both.';
+          }
+          document.getElementById('consent-card')?.classList.remove('hidden');
         } else if (res.ok) {
           el.innerHTML =
             'No lease is on file for this sign-in yet. If you already live with us, write <a href="/contact">the office</a> so we can link your account.';
@@ -51,6 +65,27 @@ import PortalNav from '../../components/PortalNav.astro';
         else showErrorBanner(errors, 'Portal API is not reachable locally unless Functions are running.');
       }
     }
+
+    const consentBtn = document.getElementById('consent-open') as HTMLButtonElement | null;
+    consentBtn?.addEventListener('click', async () => {
+      setButtonBusy(consentBtn, true, 'Opening…');
+      try {
+        const res = await apiFetch('/api/portal/consent-link', {
+          method: 'POST',
+          onStatus: bindApiFetchStatus({ button: consentBtn }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.url) {
+          window.location.href = json.url;
+          return;
+        }
+        showErrorBanner(errors, json.error || 'Could not open your message choices.');
+      } catch (err) {
+        if (isApiFetchExhausted(err)) showApiExhaustedBanner(errors, err);
+        else showErrorBanner(errors, 'Could not open your message choices. Try again.');
+      }
+      setButtonBusy(consentBtn, false);
+    });
 
     load();
   </script>

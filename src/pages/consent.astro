@@ -1,0 +1,245 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { consentWording } from '../../api/src/lib/consentWording.js';
+import { site } from '../lib/site';
+---
+
+<BaseLayout title="Email and text messages" description="Choose how West Cherokee Properties may contact you" noIndex>
+  <section class="mx-auto max-w-xl px-4 py-12">
+    <h1 class="font-display text-4xl text-pine">How may we contact you?</h1>
+    <div id="consent-errors" class="mt-4"></div>
+    <div id="consent-loading" class="mt-4"></div>
+
+    <div id="consent-about" class="mt-4 hidden space-y-4">
+      <p>
+        Residents choose whether West Cherokee Properties may send automatic emails and text messages. Each resident gets a
+        private link from us, or signs in to the <a class="text-grove underline" href="/portal">resident portal</a>.
+        Both boxes start unchecked, and we confirm a phone number with a 6-digit code before any automatic text.
+      </p>
+      <p>If you live with us and need your link, <a class="text-grove underline" href="/contact">contact the office</a>.</p>
+      <h2 class="font-display text-2xl text-pine">What residents agree to</h2>
+      <p class="rounded-lg border border-line bg-panel p-4 text-sm"><strong>Text me.</strong> {consentWording('sms', 'the phone number on file')}</p>
+      <p class="rounded-lg border border-line bg-panel p-4 text-sm"><strong>Email me.</strong> {consentWording('email', 'the email address on file')}</p>
+      <p class="text-sm text-muted">
+        <a class="text-grove underline" href="/privacy">Privacy policy</a> ·
+        <a class="text-grove underline" href="/terms">Terms and text message program</a>
+      </p>
+    </div>
+
+    <form id="consent-form" class="mt-4 hidden space-y-4" novalidate>
+      <p class="text-muted">
+        Hi <span id="consent-name"></span>. Check the messages you want. You can choose both, one, or neither.
+      </p>
+      {
+        [
+          { channel: 'email', title: 'Email me', send: 'Email me a code' },
+          { channel: 'sms', title: 'Text me', send: 'Text me a code' },
+        ].map(({ channel, title, send }) => (
+          <fieldset id={`${channel}-box`} class="rounded-lg border border-line bg-panel p-4">
+            <label class="mb-0 flex items-start gap-3" for={`${channel}-agree`}>
+              <input id={`${channel}-agree`} type="checkbox" class="mt-1 shrink-0" style="width:1.25rem;height:1.25rem;margin-right:0.6rem;vertical-align:middle" aria-describedby={`${channel}-wording`} />
+              <span class="text-base text-pine">{title} <span id={`${channel}-contact`} class="font-normal text-muted"></span></span>
+            </label>
+            <p id={`${channel}-wording`} class="mt-2 text-sm text-muted"></p>
+            <div id={`${channel}-code-area`} class="mt-4 hidden">
+              <button id={`${channel}-send`} type="button" class="btn-secondary">{send}</button>
+              <p id={`${channel}-send-status`} class="mt-2 text-sm text-muted" role="status"></p>
+              <div id={`${channel}-code-entry`} class="mt-2 hidden">
+                <label for={`${channel}-code`}>6-digit code</label>
+                <input id={`${channel}-code`} inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="max-width:10rem" />
+              </div>
+            </div>
+          </fieldset>
+        ))
+      }
+      <button id="consent-submit" class="btn-primary" type="submit">Save my choices</button>
+      <p class="text-sm text-muted">
+        Is your email or phone number wrong? Call <a class="text-grove underline" href={`tel:${site.phoneTel}`}>{site.phoneLabel}</a>
+        {' '}or write <a class="text-grove underline" href={`mailto:${site.email}`}>{site.email}</a> before you save.
+      </p>
+      <p class="text-sm text-muted">
+        <a class="text-grove underline" href="/privacy">Privacy policy</a> ·
+        <a class="text-grove underline" href="/terms">Terms and text message program</a>
+      </p>
+    </form>
+
+    <div id="consent-done" class="mt-4 hidden rounded-lg border border-line bg-panel p-5" role="status" tabindex="-1">
+      <h2 class="font-display text-2xl text-pine">Thank you. Your choices are saved.</h2>
+      <ul id="consent-result" class="mt-3 list-disc pl-5"></ul>
+      <button id="consent-change" type="button" class="btn-ghost mt-4">Change my choices</button>
+    </div>
+  </section>
+  <script>
+    import { apiFetch, isApiFetchExhausted } from '../lib/apiFetch.ts';
+    import {
+      bindApiFetchStatus,
+      clearErrorBanner,
+      clearLoading,
+      renderLoading,
+      setButtonBusy,
+      showApiExhaustedBanner,
+      showErrorBanner,
+    } from '../lib/uiFeedback.ts';
+
+    type Channel = 'email' | 'sms';
+    type ChannelView = {
+      available: boolean;
+      contact: string;
+      wording: string;
+      consented: boolean;
+      needsCode: boolean;
+    };
+    type View = { name: string; channels: Record<Channel, ChannelView> };
+
+    const channels: Channel[] = ['email', 'sms'];
+    const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+    const errors = byId('consent-errors');
+    const loading = byId('consent-loading');
+    const form = byId<HTMLFormElement>('consent-form');
+    const done = byId('consent-done');
+    const submit = byId<HTMLButtonElement>('consent-submit');
+    const agree = (channel: Channel) => byId<HTMLInputElement>(`${channel}-agree`);
+    const codeInput = (channel: Channel) => byId<HTMLInputElement>(`${channel}-code`);
+    const token = location.hash.slice(1);
+    let view: View | null = null;
+
+    async function post(path: string, body: object, ui: Parameters<typeof bindApiFetchStatus>[0]) {
+      const res = await apiFetch(`/api/consent/${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, ...body }),
+        onStatus: bindApiFetchStatus(ui),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Something went wrong. Please try again.');
+      return json;
+    }
+
+    function showFailure(err: unknown) {
+      if (isApiFetchExhausted(err)) showApiExhaustedBanner(errors, err, { context: '/consent' });
+      else showErrorBanner(errors, err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      errors.scrollIntoView({ block: 'nearest' });
+    }
+
+    function syncCodeArea(channel: Channel) {
+      const show = agree(channel).checked && Boolean(view?.channels[channel].needsCode);
+      byId(`${channel}-code-area`).classList.toggle('hidden', !show);
+    }
+
+    function render(next: View) {
+      view = next;
+      byId('consent-name').textContent = next.name;
+      for (const channel of channels) {
+        const row = next.channels[channel];
+        byId(`${channel}-contact`).textContent = row.contact ? `at ${row.contact}` : '';
+        byId(`${channel}-wording`).textContent = row.available
+          ? row.wording
+          : row.contact
+            ? 'This is not available right now.'
+            : 'We do not have this on file for you. Contact the office to add it.';
+        agree(channel).disabled = !row.available;
+        agree(channel).checked = row.available && row.consented;
+        codeInput(channel).value = '';
+        byId(`${channel}-code-entry`).classList.add('hidden');
+        byId(`${channel}-send-status`).textContent = '';
+        syncCodeArea(channel);
+      }
+    }
+
+    async function sendCode(channel: Channel) {
+      const button = byId<HTMLButtonElement>(`${channel}-send`);
+      clearErrorBanner(errors);
+      setButtonBusy(button, true, 'Sending…');
+      try {
+        const json = await post('code', { channel }, { button });
+        byId(`${channel}-code-entry`).classList.remove('hidden');
+        byId(`${channel}-send-status`).textContent = json.recentlySent
+          ? 'We just sent a code. Please wait a minute before asking for another.'
+          : 'Code sent. It works for 10 minutes.';
+        codeInput(channel).focus();
+      } catch (err) {
+        showFailure(err);
+      } finally {
+        setButtonBusy(button, false);
+      }
+    }
+
+    for (const channel of channels) {
+      agree(channel).addEventListener('change', () => syncCodeArea(channel));
+      byId(`${channel}-send`).addEventListener('click', () => sendCode(channel));
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      clearErrorBanner(errors);
+      for (const channel of channels) {
+        if (agree(channel).checked && view?.channels[channel].needsCode && !codeInput(channel).value.trim()) {
+          showFailure(
+            new Error(
+              channel === 'sms'
+                ? 'Please confirm your phone number with a code first.'
+                : 'Please confirm your email with a code first.',
+            ),
+          );
+          return;
+        }
+      }
+      setButtonBusy(submit, true, 'Saving…');
+      try {
+        const saved: View = await post(
+          'submit',
+          {
+            email: agree('email').checked,
+            sms: agree('sms').checked,
+            emailCode: codeInput('email').value,
+            smsCode: codeInput('sms').value,
+          },
+          { button: submit },
+        );
+        render(saved);
+        const list = byId('consent-result');
+        list.replaceChildren(
+          ...channels.map((channel) => {
+            const item = document.createElement('li');
+            const row = saved.channels[channel];
+            const noun = channel === 'sms' ? 'texts' : 'emails';
+            item.textContent = row.consented
+              ? `We will send automatic ${noun} to ${row.contact}.`
+              : `We will not send you automatic ${noun}.`;
+            return item;
+          }),
+        );
+        form.classList.add('hidden');
+        done.classList.remove('hidden');
+        done.focus();
+      } catch (err) {
+        showFailure(err);
+      } finally {
+        setButtonBusy(submit, false);
+      }
+    });
+
+    byId('consent-change').addEventListener('click', () => {
+      done.classList.add('hidden');
+      form.classList.remove('hidden');
+    });
+
+    async function load() {
+      if (!token) {
+        byId('consent-about').classList.remove('hidden');
+        return;
+      }
+      renderLoading(loading, 'Loading your choices…');
+      try {
+        render(await post('view', {}, { loadingHost: loading }));
+        form.classList.remove('hidden');
+      } catch (err) {
+        showFailure(err);
+      } finally {
+        clearLoading(loading);
+      }
+    }
+
+    load();
+  </script>
+</BaseLayout>

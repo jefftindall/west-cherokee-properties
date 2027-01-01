@@ -11,6 +11,14 @@ import {
 } from './rentCommunications.js';
 import { parseInvoiceIdsFromMetadata, rentCommunicationsEnabled } from './stripeWebhook.js';
 
+async function grant(store, personId, pairs) {
+  await store.recordConsentDecisions({
+    personId,
+    requestId: 'test',
+    decisions: pairs.map(([channel, contactValue]) => ({ channel, contactValue, decision: 'granted' })),
+  });
+}
+
 test('selectCommunicationForLease picks due_reminder on the 1st', () => {
   const lease = { id: 'lease-1', status: 'active', rentCents: 100000, terms: {} };
   const invoices = [
@@ -58,8 +66,8 @@ test('previewCommunications lists eligible messages without sending', async () =
   const person = await store.upsertPerson({
     displayName: 'Jordan',
     email: 'jordan@example.com',
-    autoCommunicationsEnabled: true,
   });
+  await grant(store, person.id, [['email', 'jordan@example.com']]);
   const lease = await store.createLease({
     unitId: 'unit-124-w-cherokee-a',
     personId: person.id,
@@ -224,8 +232,8 @@ test('previewCommunications includes phone and smsEligible', async () => {
     displayName: 'Jordan',
     email: 'jordan@example.com',
     phone: '4045550100',
-    autoCommunicationsEnabled: true,
   });
+  await grant(store, person.id, [['sms', '+14045550100']]);
   const lease = await store.createLease({
     unitId: 'unit-124-w-cherokee-a',
     personId: person.id,
@@ -242,6 +250,7 @@ test('previewCommunications includes phone and smsEligible', async () => {
   const preview = await previewCommunications(store, new Date('2026-08-01T17:00:00.000Z'));
   assert.equal(preview.messages[0].phone, '+14045550100');
   assert.equal(preview.messages[0].smsEligible, false);
+  assert.equal(preview.messages[0].email, '', 'email was not confirmed, so it is not used');
 });
 
 test('sendLeaseBalanceNotice rejects when already sent today', async () => {
