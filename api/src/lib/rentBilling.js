@@ -120,6 +120,7 @@ export async function applyLateFeeToInvoice(store, invoice, lease) {
   }
   const updated = await store.updateInvoice(invoice.id, {
     amountCents: Number(invoice.amountCents) + LATE_FEE_CENTS,
+    lateFeeCents: LATE_FEE_CENTS,
   });
   return { applied: true, invoice: updated };
 }

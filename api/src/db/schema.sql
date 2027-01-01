@@ -248,3 +248,54 @@ BEGIN
   );
   CREATE INDEX ix_payment_checkouts_lease ON dbo.payment_checkouts(lease_id, status);
 END;
+
+-- First month billed on this site (YYYY-MM). Empty = the lease start. Earlier months were billed elsewhere.
+IF COL_LENGTH('dbo.leases', 'billing_start_month') IS NULL
+BEGIN
+  ALTER TABLE dbo.leases ADD billing_start_month CHAR(7) NULL;
+END;
+
+-- Late fee included in amount_cents. NULL = charge from before this column; the fee is inferred from the amount.
+IF COL_LENGTH('dbo.invoices', 'late_fee_cents') IS NULL
+BEGIN
+  ALTER TABLE dbo.invoices ADD late_fee_cents INT NULL;
+END;
+
+IF COL_LENGTH('dbo.invoices', 'late_fee_waived') IS NULL
+BEGIN
+  ALTER TABLE dbo.invoices ADD late_fee_waived BIT NOT NULL CONSTRAINT df_invoices_late_fee_waived DEFAULT 0;
+END;
+
+-- Part of this payment taken back by a staff reversal, refund, or dispute.
+IF COL_LENGTH('dbo.payments', 'reversed_cents') IS NULL
+BEGIN
+  ALTER TABLE dbo.payments ADD reversed_cents INT NOT NULL CONSTRAINT df_payments_reversed_cents DEFAULT 0;
+END;
+
+-- History of every correction to a charge or payment. Rows are never updated or deleted.
+IF OBJECT_ID('dbo.ledger_adjustments', 'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.ledger_adjustments (
+    id NVARCHAR(64) NOT NULL PRIMARY KEY,
+    kind NVARCHAR(32) NOT NULL,
+    lease_id NVARCHAR(64) NOT NULL REFERENCES dbo.leases(id),
+    invoice_id NVARCHAR(64) NULL REFERENCES dbo.invoices(id),
+    payment_id NVARCHAR(64) NULL REFERENCES dbo.payments(id),
+    amount_cents INT NOT NULL,
+    reason NVARCHAR(500) NOT NULL,
+    recorded_by NVARCHAR(320) NOT NULL,
+    stripe_payment_intent_id NVARCHAR(64) NULL,
+    stripe_key NVARCHAR(255) NULL,
+    created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+  );
+  CREATE INDEX ix_ledger_adjustments_lease ON dbo.ledger_adjustments(lease_id);
+  CREATE UNIQUE INDEX ux_ledger_adjustments_stripe_key
+    ON dbo.ledger_adjustments(stripe_key)
+    WHERE stripe_key IS NOT NULL;
+END;
+
+-- Portal payments store checkout:<sessionId>:<invoiceId>, which is longer than the original 64 characters.
+IF COL_LENGTH('dbo.payments', 'stripe_event_id') < 510
+BEGIN
+  ALTER TABLE dbo.payments ALTER COLUMN stripe_event_id NVARCHAR(255) NULL;
+END;

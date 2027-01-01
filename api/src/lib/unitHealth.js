@@ -1,4 +1,5 @@
-import { invoicePaidCents } from './invoices.js';
+import { invoicePaidCents, OPENING_BALANCE_SOURCE } from './invoices.js';
+import { billingStartDate } from './leases.js';
 import { WCP_LEASE_DEFAULTS, monthlyChargeCents } from './leaseTerms.js';
 
 export const LATE_FEE_CENTS = 5000;
@@ -72,7 +73,7 @@ export function invoicesForPeriod(invoices, leaseId, periodStart, periodEnd) {
 export function activeLeasesForPeriod(leases, periodStart, periodEnd) {
   return (leases || []).filter(
     (lease) =>
-      lease.status === 'active' && lease.startDate <= periodEnd && lease.endDate >= periodStart,
+      lease.status === 'active' && billingStartDate(lease) <= periodEnd && lease.endDate >= periodStart,
   );
 }
 
@@ -123,6 +124,7 @@ export function expectedMonthlyChargeCents(lease) {
 
 export function invoiceHasLateFee(invoice, baseCents) {
   if (!invoice || invoice.status === 'paid') return false;
+  if (invoice.lateFeeCents != null) return Number(invoice.lateFeeCents) > 0;
   return Number(invoice.amountCents) > Number(baseCents);
 }
 
@@ -153,7 +155,7 @@ export function hasPriorMonthArrears({ lease, invoices, now = new Date() }) {
 
   for (let offset = -1; offset >= -120; offset -= 1) {
     const period = monthPeriodForOffset(offset, now);
-    if (period.periodEnd < lease.startDate) break;
+    if (period.periodEnd < billingStartDate(lease)) break;
     if (period.periodStart > lease.endDate) continue;
     if (!periodFullyPaid(invoices, lease.id, period.periodStart, period.periodEnd)) {
       return true;
@@ -170,6 +172,14 @@ export function computeUnitHealth({ lease, invoices, now = new Date() }) {
 
   // Prior months are never "in grace" — show late even on the 2nd–4th.
   if (hasPriorMonthArrears({ lease, invoices, now })) return 'red';
+
+  // The site does not bill this lease yet, so an unbilled current month is not late.
+  if (currentMonthPeriod(now).periodEnd < billingStartDate(lease)) {
+    const owesOpening = (invoices || []).some(
+      (row) => row.leaseId === lease.id && row.billingSource === OPENING_BALANCE_SOURCE && row.status !== 'paid',
+    );
+    return owesOpening ? 'red' : 'green';
+  }
 
   const baseCents = expectedMonthlyChargeCents(lease);
   const monthInvoices = invoicesForCurrentMonth(invoices, lease.id, now);

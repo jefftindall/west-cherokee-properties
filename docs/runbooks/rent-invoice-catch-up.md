@@ -1,8 +1,10 @@
 # Runbook: Rent invoice catch-up
 
-**Last updated:** 2026-11-07
+**Last updated:** 2027-01-01
 
 Use this when billing months are missing from Azure SQL (balance due is `$0` while the unit page shows elapsed unpaid time), or after the missed-run monitor fires and a scheduling day fell outside the daily job’s 3-day lookback.
+
+For a lease that was billed in QuickBooks first, set **First month billed here** on `/office/leases` before running catch-up, then add any amount still owed as a **starting balance** on the unit page.
 
 ## Two paths
 

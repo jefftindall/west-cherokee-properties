@@ -1,4 +1,5 @@
-import { invoiceRemainingCents } from './invoices.js';
+import { invoiceRemainingCents, OPENING_BALANCE_SOURCE } from './invoices.js';
+import { billingStartDate } from './leases.js';
 import {
   computeUnitHealth,
   currentMonthPeriod,
@@ -57,7 +58,7 @@ function monthPeriod(year, month) {
 export function billingMonthsThroughLease(lease, now = new Date()) {
   const todayIso = nyTodayIso(now);
   const endBound = todayIso < lease.endDate ? todayIso : lease.endDate;
-  const [startYear, startMonth] = lease.startDate.split('-').map(Number);
+  const [startYear, startMonth] = billingStartDate(lease).split('-').map(Number);
   let year = startYear;
   let month = startMonth;
   const periods = [];
@@ -105,7 +106,7 @@ function isBillingPeriodPaid(lease, invoices, period, now = new Date()) {
 export function computePaidThroughDate(lease, invoices, now = new Date()) {
   if (!lease || lease.status !== 'active') return null;
 
-  let paidThrough = dayBefore(lease.startDate);
+  let paidThrough = dayBefore(billingStartDate(lease));
   for (const period of billingMonthsThroughLease(lease, now)) {
     if (!isBillingPeriodPaid(lease, invoices, period, now)) break;
     paidThrough = period.periodEnd;
@@ -192,6 +193,10 @@ export function partitionServiceRequests(requests, unitId, now = new Date(), clo
   return { open, closedRecent };
 }
 
+export function chargeLabel(invoice) {
+  return invoice.billingSource === OPENING_BALANCE_SOURCE ? 'Starting balance' : monthLabel(invoice.periodStart);
+}
+
 export function buildUnitDetail({
   unit,
   property,
@@ -199,6 +204,7 @@ export function buildUnitDetail({
   tenant,
   invoices,
   payments,
+  adjustments = [],
   serviceRequests,
   unitDefaults,
   now = new Date(),
@@ -208,13 +214,13 @@ export function buildUnitDetail({
   const openInvoices = openInvoicesForLease(lease, invoices).map((invoice) => ({
     ...invoice,
     remainingCents: invoiceRemainingCents(invoice),
-    periodLabel: monthLabel(invoice.periodStart),
+    periodLabel: chargeLabel(invoice),
   }));
   const leaseProgress = computeLeaseProgress(lease, invoices, now);
   const recentPayments = lease
     ? recentPaymentsForLease(payments, invoices, lease.id).map((row) => ({
         ...row,
-        periodLabel: row.invoice ? monthLabel(row.invoice.periodStart) : null,
+        periodLabel: row.invoice ? chargeLabel(row.invoice) : null,
       }))
     : [];
   const { open: openServiceRequests, closedRecent: closedServiceRequests } = partitionServiceRequests(
@@ -222,6 +228,17 @@ export function buildUnitDetail({
     unit.id,
     now,
   );
+
+  const invoiceById = new Map((invoices || []).map((row) => [row.id, row]));
+  const ledgerHistory = lease
+    ? adjustments
+        .filter((row) => row.leaseId === lease.id)
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+        .map((row) => ({
+          ...row,
+          periodLabel: invoiceById.has(row.invoiceId) ? chargeLabel(invoiceById.get(row.invoiceId)) : null,
+        }))
+    : [];
 
   return {
     unit,
@@ -234,6 +251,10 @@ export function buildUnitDetail({
     openInvoices,
     leaseProgress,
     recentPayments,
+    ledgerHistory,
+    hasOpeningBalance: (invoices || []).some(
+      (row) => row.leaseId === lease?.id && row.billingSource === OPENING_BALANCE_SOURCE,
+    ),
     openServiceRequests,
     closedServiceRequests,
     asOf: now.toISOString(),

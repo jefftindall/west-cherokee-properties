@@ -42,6 +42,13 @@ import OfficeNav from '../../components/OfficeNav.astro';
         <input id="endDate" name="endDate" type="date" required />
       </div>
       <div>
+        <label for="billingStartMonth">First month billed here (optional)</label>
+        <input id="billingStartMonth" name="billingStartMonth" type="month" />
+        <p class="mt-1 text-xs text-muted">
+          For a lease that was billed in QuickBooks before. Earlier months are never charged here. Leave blank for a new lease.
+        </p>
+      </div>
+      <div>
         <label for="rentDollars">Monthly dwelling rent (USD)</label>
         <input id="rentDollars" name="rentDollars" type="number" min="1" step="0.01" required />
       </div>
@@ -113,6 +120,7 @@ import OfficeNav from '../../components/OfficeNav.astro';
       rentCents: number;
       startDate: string;
       endDate: string;
+      billingStartMonth?: string;
       terms?: {
         petCount?: number;
         maxOccupants?: number;
@@ -355,6 +363,7 @@ import OfficeNav from '../../components/OfficeNav.astro';
       setHouseholdEditing(false);
       (document.getElementById('startDate') as HTMLInputElement).value = lease.startDate;
       (document.getElementById('endDate') as HTMLInputElement).value = lease.endDate;
+      (document.getElementById('billingStartMonth') as HTMLInputElement).value = lease.billingStartMonth || '';
       (document.getElementById('rentDollars') as HTMLInputElement).value = centsToDollars(lease.rentCents);
       (document.getElementById('depositDollars') as HTMLInputElement).value = centsToDollars(
         lease.terms?.securityDepositCents || lease.rentCents,
@@ -519,6 +528,7 @@ import OfficeNav from '../../components/OfficeNav.astro';
             body: JSON.stringify({
               startDate: data.get('startDate'),
               endDate: data.get('endDate'),
+              billingStartMonth: String(data.get('billingStartMonth') || ''),
               rentCents: dollarsToCents(data.get('rentDollars')),
               terms,
             }),
@@ -543,6 +553,7 @@ import OfficeNav from '../../components/OfficeNav.astro';
             personId: data.get('personId'),
             startDate: data.get('startDate'),
             endDate: data.get('endDate'),
+            billingStartMonth: String(data.get('billingStartMonth') || ''),
             rentCents: dollarsToCents(data.get('rentDollars')),
             status: data.get('leaseStatus') || 'active',
             coTenantPersonIds: readCoTenantPersonIds(),
