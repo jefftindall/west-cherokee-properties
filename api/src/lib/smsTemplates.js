@@ -62,6 +62,13 @@ export const SMS_TEMPLATES = {
     body: `${BRAND} staff alert: new website message from {{name}}. Check the staff inbox. Ref {{reference}}. ${STOP}`,
     examples: { name: 'Jordan', reference: 'a1b2c3d4' },
   },
+  // Used by staffAlerts.js for refunds and disputes.
+  staff_payment_alert: {
+    slug: 'wcp_staff_payment_alert',
+    category: 'utility',
+    body: `${BRAND} staff alert: {{headline}}, {{amount}}. Check the staff inbox. Ref {{reference}}. ${STOP}`,
+    examples: { headline: 'Refund recorded', amount: '$1,450.00', reference: 'a1b2c3d4' },
+  },
 };
 
 export function templateVariables(type) {
