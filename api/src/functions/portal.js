@@ -12,6 +12,7 @@ import {
   MIN_PARTIAL_PAYMENT_CENTS,
 } from '../lib/rentPayments.js';
 import { requestOwnedByPerson } from '../lib/serviceRequests.js';
+import { createConsentLink } from '../lib/consent.js';
 import { getStore } from '../lib/store.js';
 import { stripeReady, stripeWebhookClient } from '../lib/stripeWebhook.js';
 
@@ -40,6 +41,23 @@ app.http('portalMe', {
   handler: wrap(async (request) => {
     const { person } = await personForPortal(request);
     return jsonOk({ person });
+  }),
+});
+
+app.http('portalConsentPost', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'portal/consent',
+  handler: wrap(async (request) => {
+    const { person } = await personForPortal(request);
+    if (!person) {
+      const err = new Error('No renter record is on file for this sign-in.');
+      err.name = 'NotFoundError';
+      throw err;
+    }
+    // The renter still confirms the email with a code; sign-in alone is not recorded as proof.
+    const { url } = await createConsentLink(getStore(), person, { source: 'portal' });
+    return jsonOk({ url }, 201);
   }),
 });
 

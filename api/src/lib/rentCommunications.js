@@ -1,4 +1,5 @@
 import { sendTenantEmail } from './acsNotify.js';
+import { channelConsented } from './consent.js';
 import { invoiceRemainingCents } from './invoices.js';
 import { formatMoney } from './leaseTerms.js';
 import { toE164 } from './people.js';
@@ -43,8 +44,12 @@ const MESSAGE_PRIORITY = {
   balance_notice: 6,
 };
 
-export function personAllowsAutoCommunications(person) {
-  return Boolean(person?.autoCommunicationsEnabled);
+/** Staff switch on, plus at least one channel the renter confirmed for the contact on file. */
+export function personAllowsAutoCommunications(person, env = process.env) {
+  return (
+    Boolean(person?.autoCommunicationsEnabled) &&
+    (channelConsented(person, 'email', env) || channelConsented(person, 'sms', env))
+  );
 }
 
 const OVERDUE_REPEAT_DAYS = 7;
@@ -155,7 +160,8 @@ function channelPlan(person, env = process.env) {
   const email = String(person?.email || '').trim();
   const phone = personPhoneE164(person);
   const canEmail = Boolean(email);
-  const canSms = Boolean(phone) && sentConfigured(env);
+  // A renter who said no to texts gets none, including one-off notices.
+  const canSms = Boolean(phone) && sentConfigured(env) && person?.smsConsentStatus !== 'declined';
   return { email, phone, canEmail, canSms, canSend: canEmail || canSms };
 }
 
@@ -288,7 +294,7 @@ export function selectCommunicationForLease({
   return candidates[0];
 }
 
-export async function previewCommunications(store, now = new Date()) {
+export async function previewCommunications(store, now = new Date(), env = process.env) {
   const [leases, invoices, people] = await Promise.all([
     store.listLeases(),
     store.listInvoices(),
@@ -310,10 +316,11 @@ export async function previewCommunications(store, now = new Date()) {
       period: selected.period,
       amountCents: selected.amountCents,
     });
-    const hasConsent = personAllowsAutoCommunications(person);
-    const phone = personPhoneE164(person);
-    const email = String(person?.email || '').trim();
-    const smsConfigured = sentConfigured();
+    const hasConsent = personAllowsAutoCommunications(person, env);
+    // Only channels the renter confirmed are listed, so the scheduler cannot use the others.
+    const phone = hasConsent && channelConsented(person, 'sms', env) ? personPhoneE164(person) : '';
+    const email = hasConsent && channelConsented(person, 'email', env) ? String(person.email).trim() : '';
+    const smsConfigured = sentConfigured(env);
     let skippedReason = null;
     if (!hasConsent) skippedReason = 'no_consent';
     else if (!email && !phone) skippedReason = 'no_tenant_contact';
@@ -496,7 +503,7 @@ export async function runRentCommunicationScheduler(store, env = process.env, no
     return { skipped: true, reason: 'communications_disabled', sent: 0 };
   }
 
-  const previewRows = await previewCommunications(store, now);
+  const previewRows = await previewCommunications(store, now, env);
   const today = nyTodayIso(now);
   let sent = 0;
   let skippedNoConsent = 0;

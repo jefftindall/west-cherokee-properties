@@ -14,6 +14,16 @@
       "headers": { "Cache-Control": "private, no-store" }
     },
     {
+      "route": "/api/consent/*",
+      "allowedRoles": ["anonymous", "authenticated"],
+      "headers": { "Cache-Control": "private, no-store" }
+    },
+    {
+      "route": "/consent",
+      "allowedRoles": ["anonymous", "authenticated"],
+      "headers": { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" }
+    },
+    {
       "route": "/api/apply",
       "allowedRoles": ["anonymous", "authenticated"],
       "headers": { "Cache-Control": "private, no-store" }

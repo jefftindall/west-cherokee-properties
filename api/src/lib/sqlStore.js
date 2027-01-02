@@ -23,7 +23,7 @@ function parseJson(value, fallback) {
 }
 
 const PEOPLE_SELECT =
-  'id, display_name AS displayName, email, email_key AS emailKey, phone, stripe_customer_id AS stripeCustomerId, auto_communications_enabled AS autoCommunicationsEnabled';
+  'id, display_name AS displayName, email, email_key AS emailKey, phone, stripe_customer_id AS stripeCustomerId, auto_communications_enabled AS autoCommunicationsEnabled, email_consent_status AS emailConsentStatus, email_consent_value AS emailConsentValue, sms_consent_status AS smsConsentStatus, sms_consent_value AS smsConsentValue, manual_check_status AS manualCheckStatus';
 
 function mapPersonRow(row) {
   if (!row) return null;
@@ -31,6 +31,11 @@ function mapPersonRow(row) {
     ...row,
     stripeCustomerId: row.stripeCustomerId || '',
     autoCommunicationsEnabled: Boolean(row.autoCommunicationsEnabled),
+    emailConsentStatus: row.emailConsentStatus || '',
+    emailConsentValue: row.emailConsentValue || '',
+    smsConsentStatus: row.smsConsentStatus || '',
+    smsConsentValue: row.smsConsentValue || '',
+    manualCheckStatus: row.manualCheckStatus || '',
   };
 }
 
@@ -162,6 +167,11 @@ export function createSqlStore(connectionString) {
         phone: contact.phone,
         stripeCustomerId: '',
         autoCommunicationsEnabled: auto,
+        emailConsentStatus: '',
+        emailConsentValue: '',
+        smsConsentStatus: '',
+        smsConsentValue: '',
+        manualCheckStatus: '',
       };
     },
     async listPeople() {
@@ -694,6 +704,158 @@ export function createSqlStore(connectionString) {
              FROM dbo.communication_log ORDER BY sent_date DESC`,
           );
       return result.recordset;
+    },
+    async createConsentRequest({ personId, tokenHash, source, verifiedEmail = '', createdBy = '', expiresAt }) {
+      const id = `consent-${randomUUID()}`;
+      const p = await pool();
+      await p
+        .request()
+        .input('id', sql.NVarChar, id)
+        .input('personId', sql.NVarChar, personId)
+        .input('tokenHash', sql.Char(64), tokenHash)
+        .input('source', sql.NVarChar, source)
+        .input('verifiedEmail', sql.NVarChar, verifiedEmail)
+        .input('createdBy', sql.NVarChar, createdBy)
+        .input('expiresAt', sql.DateTime2, expiresAt)
+        .query(
+          `INSERT INTO dbo.consent_requests (id, person_id, token_hash, source, verified_email, created_by, expires_at)
+           VALUES (@id, @personId, @tokenHash, @source, @verifiedEmail, @createdBy, @expiresAt)`,
+        );
+      return { id, personId, source, verifiedEmail, createdBy, expiresAt };
+    },
+    async getConsentRequestByTokenHash(tokenHash) {
+      const p = await pool();
+      const result = await p.request().input('tokenHash', sql.Char(64), tokenHash).query(
+        `SELECT id, person_id AS personId, source, verified_email AS verifiedEmail,
+                created_by AS createdBy, expires_at AS expiresAt
+         FROM dbo.consent_requests WHERE token_hash = @tokenHash`,
+      );
+      return result.recordset[0] || null;
+    },
+    /** Save a new code unless one went out too recently or the send limit is reached. Returns true when saved. */
+    async reserveConsentCode({ requestId, channel, codeHash, sentTo, now, expiresAt, cooldownBefore, maxSends }) {
+      const p = await pool();
+      const req = () =>
+        p
+          .request()
+          .input('requestId', sql.NVarChar, requestId)
+          .input('channel', sql.NVarChar, channel)
+          .input('codeHash', sql.Char(64), codeHash)
+          .input('sentTo', sql.NVarChar, sentTo)
+          .input('now', sql.DateTime2, now)
+          .input('expiresAt', sql.DateTime2, expiresAt)
+          .input('cooldownBefore', sql.DateTime2, cooldownBefore)
+          .input('maxSends', sql.Int, maxSends);
+      const updated = await req().query(
+        `UPDATE dbo.consent_codes
+         SET code_hash = @codeHash, sent_to = @sentTo, attempts = 0, sends = sends + 1,
+             last_sent_at = @now, expires_at = @expiresAt
+         WHERE request_id = @requestId AND channel = @channel
+           AND sends < @maxSends AND last_sent_at <= @cooldownBefore`,
+      );
+      if (updated.rowsAffected[0]) return true;
+      const inserted = await req().query(
+        `INSERT INTO dbo.consent_codes (request_id, channel, code_hash, sent_to, last_sent_at, expires_at)
+         SELECT @requestId, @channel, @codeHash, @sentTo, @now, @expiresAt
+         WHERE NOT EXISTS (
+           SELECT 1 FROM dbo.consent_codes WITH (UPDLOCK, HOLDLOCK)
+           WHERE request_id = @requestId AND channel = @channel
+         )`,
+      );
+      return Boolean(inserted.rowsAffected[0]);
+    },
+    async getConsentCode(requestId, channel) {
+      const p = await pool();
+      const result = await p
+        .request()
+        .input('requestId', sql.NVarChar, requestId)
+        .input('channel', sql.NVarChar, channel)
+        .query(
+          `SELECT sent_to AS sentTo, attempts, sends, last_sent_at AS lastSentAt, expires_at AS expiresAt
+           FROM dbo.consent_codes WHERE request_id = @requestId AND channel = @channel`,
+        );
+      return result.recordset[0] || null;
+    },
+    /** A code that never went out must not block the next try. */
+    async releaseConsentCode(requestId, channel) {
+      const p = await pool();
+      await p
+        .request()
+        .input('requestId', sql.NVarChar, requestId)
+        .input('channel', sql.NVarChar, channel)
+        .query(
+          `UPDATE dbo.consent_codes SET last_sent_at = '2000-01-01', expires_at = '2000-01-01'
+           WHERE request_id = @requestId AND channel = @channel`,
+        );
+    },
+    /** Count one guess atomically, then return the row to compare. Null when expired or out of guesses. */
+    async takeConsentCodeAttempt({ requestId, channel, now, maxAttempts }) {
+      const p = await pool();
+      const result = await p
+        .request()
+        .input('requestId', sql.NVarChar, requestId)
+        .input('channel', sql.NVarChar, channel)
+        .input('now', sql.DateTime2, now)
+        .input('maxAttempts', sql.Int, maxAttempts)
+        .query(
+          `UPDATE dbo.consent_codes SET attempts = attempts + 1
+           OUTPUT inserted.code_hash AS codeHash, inserted.sent_to AS sentTo
+           WHERE request_id = @requestId AND channel = @channel
+             AND attempts < @maxAttempts AND expires_at > @now`,
+        );
+      return result.recordset[0] || null;
+    },
+    /** Write every decision, its audit row, and the master switch together. */
+    async recordConsentDecisions({ personId, requestId, decisions, wordingVersion, now }) {
+      const p = await pool();
+      const tx = new sql.Transaction(p);
+      await tx.begin();
+      try {
+        for (const row of decisions) {
+          const columns =
+            row.channel === 'sms'
+              ? 'sms_consent_status = @status, sms_consent_value = @value'
+              : 'email_consent_status = @status, email_consent_value = @value';
+          if (row.channel !== 'manual') {
+            await new sql.Request(tx)
+              .input('id', sql.NVarChar, personId)
+              .input('status', sql.NVarChar, row.decision)
+              .input('value', sql.NVarChar, row.contactValue)
+              .query(`UPDATE dbo.people SET ${columns} WHERE id = @id`);
+          }
+          await new sql.Request(tx)
+            .input('id', sql.NVarChar, `consent-event-${randomUUID()}`)
+            .input('personId', sql.NVarChar, personId)
+            .input('requestId', sql.NVarChar, requestId)
+            .input('channel', sql.NVarChar, row.channel)
+            .input('decision', sql.NVarChar, row.decision)
+            .input('contactValue', sql.NVarChar, row.contactValue)
+            .input('verifiedBy', sql.NVarChar, row.verifiedBy)
+            .input('wordingVersion', sql.NVarChar, wordingVersion)
+            .input('wording', sql.NVarChar(sql.MAX), row.wording)
+            .input('now', sql.DateTime2, now)
+            .query(
+              `INSERT INTO dbo.consent_events
+                (id, person_id, request_id, channel, decision, contact_value, verified_by, wording_version, wording, created_at)
+               VALUES
+                (@id, @personId, @requestId, @channel, @decision, @contactValue, @verifiedBy, @wordingVersion, @wording, @now)`,
+            );
+        }
+        const manualCheck = decisions.find((row) => row.channel === 'manual')?.decision || null;
+        await new sql.Request(tx).input('id', sql.NVarChar, personId).input('manualCheck', sql.NVarChar, manualCheck).query(
+          `UPDATE dbo.people SET manual_check_status = @manualCheck, auto_communications_enabled =
+             CASE WHEN email_consent_status LIKE 'granted%' OR sms_consent_status LIKE 'granted%' THEN 1 ELSE 0 END
+           WHERE id = @id`,
+        );
+        await new sql.Request(tx)
+          .input('requestId', sql.NVarChar, requestId)
+          .query('DELETE FROM dbo.consent_codes WHERE request_id = @requestId');
+        await tx.commit();
+      } catch (err) {
+        await tx.rollback().catch(() => {});
+        throw err;
+      }
+      return this.getPerson(personId);
     },
     async listOfficeUsers() {
       const p = await pool();

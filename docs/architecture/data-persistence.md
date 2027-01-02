@@ -1,7 +1,7 @@
 # Data persistence
 
 **Audience:** Agents, implementers  
-**Last updated:** 2026-11-08  
+**Last updated:** 2027-01-01  
 **Scope:** Where durable data lives, record shapes, and access paths.
 
 There is **one application database**: Azure SQL (`wcp`). It is the single source of truth for charges, payments, and balances. Git holds public brand copy only. Stripe only processes payments (Checkout); it holds no invoices or balances of ours.
@@ -46,7 +46,7 @@ Schema: [`api/src/db/schema.sql`](../../api/src/db/schema.sql). Applied on first
 | Table | Notes |
 |-------|-------|
 | `properties` / `units` | Seeded; `units.available` gates `/apply` (staff toggles at turnover). Public copy still lives in git. |
-| `people` | Applicants and renters; unique `email_key` (email or `phone:<digits>`); optional `stripe_customer_id` reused for portal Checkout; `auto_communications_enabled` (BIT, default 0) gates the daily auto email/SMS scheduler only — staff one-off sends do not require it. Staff create/update via `POST/PATCH /api/office/people` and `/office/renters` before preparing a lease. |
+| `people` | Applicants and renters; unique `email_key` (email or `phone:<digits>`); optional `stripe_customer_id` reused for portal Checkout; `auto_communications_enabled` (BIT, default 0) is the staff switch for the daily auto email/SMS scheduler. The scheduler also needs the renter's own answer per channel: `email_consent_status` / `sms_consent_status` (`granted`, `granted_preview`, `declined`, or NULL) with the confirmed address in `email_consent_value` / `sms_consent_value`; consent lapses when the contact on file no longer matches. A renter who chooses neither must accept checking their balance and paying on time without notices (`manual_check_status`). Staff one-off sends do not require consent, but texts are never sent to a renter who declined them. Staff create/update via `POST/PATCH /api/office/people` and `/office/renters` before preparing a lease. |
 | `applications` | Status: submitted, in_review, approved, declined, withdrawn |
 | `leases` | Filtered unique index: one **active** lease per unit. `terms_json` holds the filled Georgia lease (occupants, deposit, pets), including optional `coTenants` (adult signer records with `personId`, contact) and `additionalOccupants` (name + relationship). Staff create/update via `/office/leases` (`POST/PATCH /api/office/leases`); `status` is `active` or `ended`. Office prepares the document; office and the renter download the same current copy. The monthly charge (dwelling rent + $20/pet) is billed as an `invoices` row in SQL. |
 | `invoices` | One row per lease per month: `amount_cents` (charge plus any $50 late fee), `paid_cents` (sum applied so far), `status` (`open` until `paid_cents >= amount_cents`, then `paid`), `billing_source` (`scheduler` from the daily job including its 3-day lookback, `catchup` from staff catch-up, also `office` / `payment`). Catch-up rows never receive the automatic late fee. Balance due = sum of `amount_cents - paid_cents` over open rows. `stripe_invoice_id` / `hosted_invoice_url` are legacy columns from pre-Checkout Stripe Invoices and are not written for new charges. |
@@ -54,6 +54,9 @@ Schema: [`api/src/db/schema.sql`](../../api/src/db/schema.sql). Applied on first
 | `payment_checkouts` | One row per portal Checkout session (`id` = Stripe session id): `lease_id`, `person_id`, `amount_cents` chosen on our site, `status` (`open` → `processing` for submitted ACH → `succeeded` / `failed` / `expired`), `stripe_payment_intent_id`, `unapplied_cents` (overpayment beyond open charges, for staff follow-up). `processing` rows reduce what the tenant can pay again and defer the late fee only when they cover the full remaining month. |
 | `tenant_communication_state` | Per-lease comms cursor: last send date/type and last invoice-notice period. Updated by the communications step of `rentDailyJobs`. |
 | `communication_log` | Audit of tenant rent notices (ACS email and/or Sent SMS); `recipient_email`, `recipient_phone`, `email_sent`, `sms_sent`; unique `(lease_id, sent_date)` enforces at most one communication event per lease per calendar day (Eastern time). |
+| `consent_requests` | One row per consent link (14 days). Holds only the SHA-256 of the token; `source` is `email`, `office`, or `portal`; `verified_email` is set only when our system emailed the link there. |
+| `consent_codes` | Current 6-digit code per request and channel (hashed; 10 minutes, 5 guesses, 5 sends, 1 minute apart). Deleted once answers are saved. |
+| `consent_events` | Append-only audit of every answer: channel (`email`, `sms`, or `manual` for the no-messages agreement), decision, address, how it was verified, wording version, and wording. |
 | `service_requests` | Scoped to `person_id` |
 | `office_users` | Workforce identities + roles JSON |
 
@@ -64,6 +67,7 @@ Local/dev without `SQL_CONNECTION_STRING` uses the in-memory store (`createMemor
 - Public apply writes `applications` only when that property has a unit with `available = true` in Azure SQL (staff sets via `/office/unit?unitId=`). Otherwise `POST /api/apply` returns 400. Keep git marketing copy in sync for display only.
 - A per-property waitlist is planned ([waitlist.md](../plans/waitlist.md)); until then, informal interest goes through contact.
 - Office APIs require catalog permissions.
+- Renter consent: staff send or copy a link (`POST /api/office/people/{id}/consent`), or the renter opens one from the portal (`POST /api/portal/consent`). The public `/consent` page carries the token in the URL fragment and posts it to `/api/consent/view`, `/code`, and `/submit`. An emailed link confirms the email; otherwise a code does. Texts always need a code. Answers update `people` and append `consent_events` in one transaction. A STOP reply is enforced by Sent and is not written back to SQL.
 - Portal APIs match `people.email_key` to the signed-in email and never return other households' rows. `GET /api/portal/lease/document` is the renter's current filled lease only.
 - Office `GET /api/office/leases/{id}/document` is the same HTML for print / in-person signing. In-app eSign (Entra login plus a code emailed to the address on file; one signature per adult party) is planned — [lease-esign.md](../plans/lease-esign.md). Do not add a third-party envelope vendor.
 - Office `GET /api/office/leases/{id}/legal/{type}` generates HTML for `eviction-notice` or `affidavit-of-service` (query params override dates, amount due, server name). Staff preview at `/office/legal-document?leaseId=&type=`. Not persisted in SQL yet — [legal-documents.md](../plans/legal-documents.md).
