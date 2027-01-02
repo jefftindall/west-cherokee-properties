@@ -70,7 +70,7 @@ import PortalNav from '../../components/PortalNav.astro';
     consentBtn?.addEventListener('click', async () => {
       setButtonBusy(consentBtn, true, 'Opening…');
       try {
-        const res = await apiFetch('/api/portal/consent-link', {
+        const res = await apiFetch('/api/portal/consent', {
           method: 'POST',
           onStatus: bindApiFetchStatus({ button: consentBtn }),
         });

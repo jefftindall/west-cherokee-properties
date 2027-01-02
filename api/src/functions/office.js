@@ -237,10 +237,10 @@ app.http('officePersonPatch', {
   }),
 });
 
-app.http('officeConsentRequestPost', {
+app.http('officePersonConsentPost', {
   methods: ['POST'],
   authLevel: 'anonymous',
-  route: 'office/people/{id}/consent-request',
+  route: 'office/people/{id}/consent',
   handler: wrap(async (request) => {
     const caller = await permissionGate(request, PERMISSION.PEOPLE_WRITE);
     const body = z.object({ delivery: z.enum(['email', 'link']) }).parse(await request.json());
