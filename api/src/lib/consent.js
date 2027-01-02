@@ -178,7 +178,7 @@ export async function sendConsentCode(
   const email = { to, subject: 'Your confirmation code', plainText: text, preview, env };
   try {
     if (channel === 'sms') {
-      // Preview only: copy the code to the staff inbox first, because a test text may be sandboxed or blocked.
+      // Preview only: copy the code to the staff inbox first, because a test text may be blocked.
       if (preview) await sendEmail({ ...email, to: `text to ${to}` });
       await sendSms({ to, ...smsTemplate('consent_code', { code }), preview, env });
     } else {

@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { alertPhoneE164, sendSms, sendStaffSms, sendTenantSms, sentConfigured, sentSandbox } from './sentNotify.js';
+import { alertPhoneE164, sendSms, sendStaffSms, sendTenantSms, sentConfigured } from './sentNotify.js';
 import { SMS_TEMPLATES, smsTemplate, templateVariables } from './smsTemplates.js';
 
 test('sentConfigured requires a real API key', () => {
   assert.equal(sentConfigured({ SENT_API_KEY: '' }), false);
   assert.equal(sentConfigured({ SENT_API_KEY: 'REPLACE_ME' }), false);
   assert.equal(sentConfigured({ SENT_API_KEY: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' }), true);
-});
-
-test('sentSandbox reads SENT_SANDBOX', () => {
-  assert.equal(sentSandbox({}), false);
-  assert.equal(sentSandbox({ SENT_SANDBOX: 'true' }), true);
 });
 
 test('alertPhoneE164 normalizes ALERT_PHONE', () => {
@@ -32,26 +27,18 @@ function fakeSent(outcome = { status: 'SENT' }) {
 
 const message = { to: '+14045550100', template: 'wcp_rent_balance', parameters: { name: 'Jordan', balance: '$5.00' } };
 
-test('sendSms sends a template, and sandbox skips the outcome check', async () => {
+test('sendSms sends a template and reports the status Sent gives after accepting', async () => {
   const sent = fakeSent();
-  const result = await sendSms({ ...message, ...sent, env: { SENT_API_KEY: 'key-1', SENT_SANDBOX: 'true' } });
+  const result = await sendSms({ ...message, ...sent, env: { SENT_API_KEY: 'key-1' } });
   assert.equal(result.messageId, 'msg-1');
-  assert.equal(result.sandbox, true);
-  assert.equal(sent.calls.length, 1);
+  assert.equal(result.status, 'SENT');
   assert.equal(sent.calls[0].url, 'https://api.sent.dm/v3/messages');
   assert.equal(sent.calls[0].init.headers['x-api-key'], 'key-1');
   assert.deepEqual(sent.calls[0].body, {
     to: ['+14045550100'],
     channel: ['sms'],
     template: { slug: 'wcp_rent_balance', parameters: { name: 'Jordan', balance: '$5.00' } },
-    sandbox: true,
   });
-});
-
-test('sendSms reports the status Sent gives after accepting', async () => {
-  const sent = fakeSent({ status: 'SENT' });
-  const result = await sendSms({ ...message, ...sent, env: { SENT_API_KEY: 'key-1' } });
-  assert.equal(result.status, 'SENT');
   assert.equal(sent.calls[1].url, 'https://api.sent.dm/v3/messages/msg-1');
 });
 
