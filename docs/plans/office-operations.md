@@ -107,7 +107,7 @@ Suggested PR sequence: OP-01–04 → OP-05–09 → OP-10–12 → OP-13–14 �
 
 **Consent:** `people.auto_communications_enabled` is the staff switch (default off). Renters confirm email and texts themselves at `/consent` (OP-33), which turns it on. Daily auto emails/texts require the switch, the renter's confirmed consent for that channel, **and** `RENT_COMMUNICATIONS_*`. Preview lists eligible messages with `skippedReason: no_consent` when consent is missing.
 
-**One communication event per lease per calendar day:** state-driven selection (priority: balance_overdue → grace_warning → due_reminder → invoice_notice). Dual-channel: ACS email when email is on file, Sent SMS when phone + `SENT_API_KEY` are configured. Log if either channel succeeds. No queue replay after outage. Unique constraint on `(lease_id, sent_date)`.
+**One communication event per lease per calendar day:** state-driven selection (priority: balance_overdue → grace_warning → due_reminder → invoice_notice). Dual-channel: ACS email when email is on file, Sent SMS when phone + `SENT_API_KEY` are configured. Log if either channel succeeds. No queue replay after outage. Unique constraint on `(lease_id, sent_date, preview)`: preview messages never count as sent once messages go live.
 
 **Portal payments:** tenants choose the amount on `/portal/invoices`, never in Stripe. Minimum $100 (or the full balance when it is under $100), maximum the balance not already processing. The page and the due/grace emails (and SMS twins) state that the $50 late fee is added unless the full balance is paid by the end of the grace period.
 
