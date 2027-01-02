@@ -43,3 +43,20 @@ curl -s https://test.westcherokee.com/robots.txt
 ```
 
 Staging `robots.txt` must `Disallow: /`. Production must allow `/` and list `https://westcherokee.com/sitemap-index.xml`.
+
+## Email sending domain
+
+Bootstrap creates one email service for both environments (`infra/bootstrap/shared_acs.tf`), sending as `DoNotReply@westcherokee.com`. Azure links the domain only after its DNS records verify, so the first setup takes two applies:
+
+1. `terraform apply -var email_domain_verified=false`, then read the records with `terraform output email_domain_verification_records`.
+2. Add the domain TXT, DKIM and DKIM2 records at Namecheap. Keep **one** SPF record: add `include:spf.protection.outlook.com` to the existing forwarding record instead of creating a second one. Two SPF records make SPF fail.
+3. Start verification for `Domain`, `SPF`, `DKIM` and `DKIM2`, and wait until each shows `Verified`:
+
+   ```bash
+   az communication email domain initiate-verification --domain-name westcherokee.com \
+     --email-service-name email-wcp-shared --resource-group rg-wcp-shared --verification-type Domain
+   ```
+
+4. Run `terraform apply` with the defaults to link the domain, then re-apply the env stacks so the sites pick up the email settings.
+
+Namecheap's `setHosts` API call submits the whole record set. Save the current records first and send all of them back with the change, including the email forwarding setting.

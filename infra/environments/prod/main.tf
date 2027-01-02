@@ -60,21 +60,23 @@ provider "github" {
 module "site" {
   source = "../../modules/site"
 
-  environment                = "prod"
-  location                   = var.location
-  sql_location               = var.sql_location
-  create_sql                 = var.create_sql
-  custom_domain              = var.custom_domain
-  custom_hostnames           = var.custom_hostnames
-  github_owner               = var.github_owner
-  github_owner_id            = var.github_owner_id
-  github_repo                = var.github_repo
-  github_repo_id             = var.github_repo_id
-  manage_github_actions      = var.manage_github_actions
-  rent_payments_enabled      = false
-  rent_jobs_schedule_enabled = true
-  purge_protection_enabled   = true
-  soft_delete_retention_days = 90
+  environment           = "prod"
+  location              = var.location
+  sql_location          = var.sql_location
+  create_sql            = var.create_sql
+  custom_domain         = var.custom_domain
+  custom_hostnames      = var.custom_hostnames
+  github_owner          = var.github_owner
+  github_owner_id       = var.github_owner_id
+  github_repo           = var.github_repo
+  github_repo_id        = var.github_repo_id
+  manage_github_actions = var.manage_github_actions
+  rent_payments_enabled = false
+  # Tenant emails and texts go to staff only until messaging is vetted in test.
+  rent_communications_preview = true
+  rent_jobs_schedule_enabled  = true
+  purge_protection_enabled    = true
+  soft_delete_retention_days  = 90
 }
 
 output "static_web_app_default_host_name" {
