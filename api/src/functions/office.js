@@ -9,6 +9,7 @@ import { officeCaller, permissionGate } from '../lib/officeAccess.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { approveApplication } from '../lib/applications.js';
 import { OCCUPANT_RELATIONSHIPS, resolveLeaseHousehold } from '../lib/household.js';
+import { createConsentLink, emailConsentRequest } from '../lib/consent.js';
 import {
   adjustCharge,
   assertBillingStartCanChange,
@@ -246,6 +247,28 @@ app.http('officePersonPatch', {
       .parse(await request.json());
     const person = await getStore().updatePerson(request.params.id, body);
     return jsonOk({ person });
+  }),
+});
+
+app.http('officePersonConsentPost', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'office/people/{id}/consent',
+  handler: wrap(async (request) => {
+    const caller = await permissionGate(request, PERMISSION.PEOPLE_WRITE);
+    const body = z.object({ delivery: z.enum(['email', 'link']) }).parse(await request.json());
+    const store = getStore();
+    const person = await store.getPerson(request.params.id);
+    if (!person) {
+      const err = new Error('Person not found.');
+      err.name = 'NotFoundError';
+      throw err;
+    }
+    if (body.delivery === 'email') {
+      return jsonOk(await emailConsentRequest(store, person, { createdBy: caller.email }), 201);
+    }
+    const { url, expiresAt } = await createConsentLink(store, person, { source: 'office', createdBy: caller.email });
+    return jsonOk({ url, expiresAt }, 201);
   }),
 });
 

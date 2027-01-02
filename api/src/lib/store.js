@@ -31,6 +31,9 @@ export function createMemoryStore() {
     serviceRequests: [],
     tenantCommunicationState: [],
     communicationLog: [],
+    consentRequests: [],
+    consentCodes: [],
+    consentEvents: [],
   };
 
   return {
@@ -52,6 +55,11 @@ export function createMemoryStore() {
           phone: contact.phone,
           stripeCustomerId: '',
           autoCommunicationsEnabled: Boolean(autoCommunicationsEnabled),
+          emailConsentStatus: '',
+          emailConsentValue: '',
+          smsConsentStatus: '',
+          smsConsentValue: '',
+          manualCheckStatus: '',
         };
         db.people.push(person);
       } else {
@@ -331,6 +339,56 @@ export function createMemoryStore() {
         : db.communicationLog;
       return clone(rows);
     },
+
+    async createConsentRequest({ personId, tokenHash, source, verifiedEmail = '', createdBy = '', expiresAt }) {
+      const row = { id: `consent-${randomUUID()}`, personId, tokenHash, source, verifiedEmail, createdBy, expiresAt };
+      db.consentRequests.push(row);
+      return clone(row);
+    },
+    getConsentRequestByTokenHash: async (tokenHash) =>
+      clone(db.consentRequests.find((row) => row.tokenHash === tokenHash) || null),
+    async reserveConsentCode({ requestId, channel, codeHash, sentTo, now, expiresAt, cooldownBefore, maxSends }) {
+      const next = { codeHash, sentTo, attempts: 0, lastSentAt: now, expiresAt };
+      const row = db.consentCodes.find((c) => c.requestId === requestId && c.channel === channel);
+      if (!row) {
+        db.consentCodes.push({ requestId, channel, sends: 1, ...next });
+        return true;
+      }
+      if (row.sends >= maxSends || row.lastSentAt > cooldownBefore) return false;
+      Object.assign(row, next, { sends: row.sends + 1 });
+      return true;
+    },
+    getConsentCode: async (requestId, channel) =>
+      clone(db.consentCodes.find((c) => c.requestId === requestId && c.channel === channel) || null),
+    async releaseConsentCode(requestId, channel) {
+      const row = db.consentCodes.find((c) => c.requestId === requestId && c.channel === channel);
+      if (row) Object.assign(row, { lastSentAt: new Date(0), expiresAt: new Date(0) });
+    },
+    async takeConsentCodeAttempt({ requestId, channel, now, maxAttempts }) {
+      const row = db.consentCodes.find((c) => c.requestId === requestId && c.channel === channel);
+      if (!row || row.attempts >= maxAttempts || row.expiresAt <= now) return null;
+      row.attempts += 1;
+      return clone(row);
+    },
+    async recordConsentDecisions({ personId, requestId, decisions, wordingVersion, now }) {
+      const person = db.people.find((p) => p.id === personId);
+      if (!person) throw new NotFoundError('Person not found.');
+      for (const row of decisions) {
+        if (row.channel !== 'manual') {
+          person[`${row.channel}ConsentStatus`] = row.decision;
+          person[`${row.channel}ConsentValue`] = row.contactValue;
+        }
+        db.consentEvents.push({ personId, requestId, wordingVersion, createdAt: now, ...row });
+      }
+      person.manualCheckStatus = decisions.find((row) => row.channel === 'manual')?.decision || '';
+      person.autoCommunicationsEnabled = [person.emailConsentStatus, person.smsConsentStatus].some((s) =>
+        s.startsWith('granted'),
+      );
+      db.consentCodes = db.consentCodes.filter((c) => c.requestId !== requestId);
+      return clone(person);
+    },
+    /** Tests only: the SQL table is read by hand when an audit is needed. */
+    listConsentEvents: async (personId) => clone(db.consentEvents.filter((row) => row.personId === personId)),
 
     listOfficeUsers: async () => clone(db.officeUsers),
     async upsertOfficeUser(input) {

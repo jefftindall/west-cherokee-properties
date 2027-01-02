@@ -5,7 +5,27 @@ export type OfficePerson = {
   emailKey?: string;
   phone?: string;
   autoCommunicationsEnabled?: boolean;
+  emailConsentStatus?: string;
+  emailConsentValue?: string;
+  smsConsentStatus?: string;
+  smsConsentValue?: string;
+  manualCheckStatus?: string;
 };
+
+/** What the renter answered for a channel, in words for staff. */
+export function consentLabel(person: OfficePerson, channel: 'email' | 'sms') {
+  const status = channel === 'email' ? person.emailConsentStatus : person.smsConsentStatus;
+  const value = (channel === 'email' ? person.emailConsentValue : person.smsConsentValue) || '';
+  const digits = (person.phone || '').replace(/\D/g, '');
+  const current =
+    channel === 'email'
+      ? (person.email || '').trim().toLowerCase() === value
+      : value !== '' && digits.slice(-10) === value.slice(-10);
+  if (!status) return 'Not asked or no answer';
+  if (status === 'declined') return 'Said no';
+  if (!current) return 'Ask again (contact changed)';
+  return status === 'granted_preview' ? 'Yes (test only)' : 'Yes';
+}
 
 export function formatPersonContact(person: OfficePerson) {
   if (person.email) return person.email;

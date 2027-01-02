@@ -38,11 +38,12 @@ import OfficeNav from '../../components/OfficeNav.astro';
             class="mt-1"
             value="true"
           />
-          <span>Allow automatic emails and texts</span>
+          <span>Automatic messages on</span>
         </label>
         <p class="mt-2 text-xs text-muted">
-          Leave off until the renter has consented to automatic communications. Office staff can still
-          send one-off email and text notices (invoice or balance) from explicit buttons when this is off.
+          Turns on by itself when the renter answers yes to a consent request. Uncheck to stop automatic
+          messages. Checking it alone sends nothing: each renter must confirm email and texts themselves.
+          Staff can still send one-off notices, but never texts to a renter who said no to them.
         </p>
       </div>
       <div class="md:col-span-2 flex flex-wrap items-end gap-3">
@@ -51,6 +52,11 @@ import OfficeNav from '../../components/OfficeNav.astro';
       </div>
     </form>
     <div id="renters-errors" class="mt-4"></div>
+    <div id="consent-link-box" class="mt-4 hidden rounded border border-line bg-panel p-3">
+      <label for="consent-link">Consent link (works for 14 days, for this renter only)</label>
+      <input id="consent-link" readonly />
+      <p class="mt-2 text-xs text-muted">Send it to the renter yourself or open it on a device you hand them. They confirm with a code.</p>
+    </div>
     <p id="renter-status" class="mt-2 text-sm text-muted" role="status"></p>
     <div id="list" class="mt-8 text-sm"></div>
   </section>
@@ -65,7 +71,7 @@ import OfficeNav from '../../components/OfficeNav.astro';
       showApiExhaustedBanner,
       showErrorBanner,
     } from '../../lib/uiFeedback.ts';
-    import { formatPersonContact, formatPersonLabel, type OfficePerson } from '../../lib/officePeople.ts';
+    import { consentLabel, formatPersonContact, formatPersonLabel, type OfficePerson } from '../../lib/officePeople.ts';
     import {
       mountOfficeBackLink,
       OFFICE_RETURN_PARAM,
@@ -131,7 +137,8 @@ import OfficeNav from '../../components/OfficeNav.astro';
               <th class="border-b border-line py-2 text-left">Name</th>
               <th class="border-b border-line py-2 text-left">Contact</th>
               <th class="border-b border-line py-2 text-left">Phone</th>
-              <th class="border-b border-line py-2 text-left">Auto comms</th>
+              <th class="border-b border-line py-2 text-left">Auto messages</th>
+              <th class="border-b border-line py-2 text-left">Consent</th>
               <th class="border-b border-line py-2 text-left"></th>
             </tr></thead><tbody>${rows
               .map((person) => {
@@ -142,9 +149,16 @@ import OfficeNav from '../../components/OfficeNav.astro';
                   <td>${person.email || contact || '—'}</td>
                   <td>${person.phone || '—'}</td>
                   <td>${auto}</td>
+                  <td class="py-2 text-xs">Email: ${consentLabel(person, 'email')}<br />Texts: ${consentLabel(person, 'sms')}${
+                    person.manualCheckStatus
+                      ? `<br />Agreed to check and pay without notices${person.manualCheckStatus === 'accepted_preview' ? ' (test only)' : ''}`
+                      : ''
+                  }</td>
                   <td class="py-2">
                     <button type="button" class="btn-ghost px-2 py-1 text-xs" data-edit="${person.id}">Edit</button>
                     <a class="btn-ghost px-2 py-1 text-xs" href="/office/leases?personId=${encodeURIComponent(person.id)}">Create lease</a>
+                    ${person.email ? `<button type="button" class="btn-ghost px-2 py-1 text-xs" data-consent="email" data-person="${person.id}">Email consent request</button>` : ''}
+                    <button type="button" class="btn-ghost px-2 py-1 text-xs" data-consent="link" data-person="${person.id}">Get consent link</button>
                   </td>
                 </tr>`;
               })
@@ -158,10 +172,53 @@ import OfficeNav from '../../components/OfficeNav.astro';
             if (person) startEdit(person);
           });
         });
+        root.querySelectorAll<HTMLButtonElement>('button[data-consent]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const person = byId.get(btn.dataset.person || '');
+            if (person) requestConsent(btn, person, btn.dataset.consent === 'email' ? 'email' : 'link');
+          });
+        });
       } catch (err) {
         clearLoading(root);
         if (isApiFetchExhausted(err)) showApiExhaustedBanner(errors, err);
         else showErrorBanner(errors, 'Office API is not reachable locally unless Functions are running.');
+      }
+    }
+
+    async function requestConsent(btn: HTMLButtonElement, person: OfficePerson, delivery: 'email' | 'link') {
+      const box = document.getElementById('consent-link-box');
+      const input = document.getElementById('consent-link') as HTMLInputElement | null;
+      clearErrorBanner(errors);
+      box?.classList.add('hidden');
+      if (status) status.textContent = '';
+      setButtonBusy(btn, true, delivery === 'email' ? 'Sending…' : 'Creating…');
+      try {
+        const res = await apiFetch(`/api/office/people/${encodeURIComponent(person.id)}/consent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ delivery }),
+          onStatus: bindApiFetchStatus({ button: btn }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showErrorBanner(errors, json.error || 'Could not create the consent request.');
+          return;
+        }
+        if (delivery === 'link') {
+          if (input) input.value = json.url;
+          box?.classList.remove('hidden');
+          input?.select();
+          if (status) status.textContent = `Consent link ready for ${person.displayName}.`;
+        } else if (status) {
+          status.textContent = json.preview
+            ? `Preview mode: the consent request for ${person.displayName} went to the staff inbox.`
+            : `Consent request emailed to ${person.displayName}.`;
+        }
+      } catch (err) {
+        if (isApiFetchExhausted(err)) showApiExhaustedBanner(errors, err);
+        else showErrorBanner(errors, 'Could not create the consent request. Try again.');
+      } finally {
+        setButtonBusy(btn, false);
       }
     }
 
