@@ -23,7 +23,7 @@ function parseJson(value, fallback) {
 }
 
 const PEOPLE_SELECT =
-  'id, display_name AS displayName, email, email_key AS emailKey, phone, stripe_customer_id AS stripeCustomerId, auto_communications_enabled AS autoCommunicationsEnabled, email_consent_status AS emailConsentStatus, email_consent_value AS emailConsentValue, sms_consent_status AS smsConsentStatus, sms_consent_value AS smsConsentValue';
+  'id, display_name AS displayName, email, email_key AS emailKey, phone, stripe_customer_id AS stripeCustomerId, auto_communications_enabled AS autoCommunicationsEnabled, email_consent_status AS emailConsentStatus, email_consent_value AS emailConsentValue, sms_consent_status AS smsConsentStatus, sms_consent_value AS smsConsentValue, manual_check_status AS manualCheckStatus';
 
 function mapPersonRow(row) {
   if (!row) return null;
@@ -35,6 +35,7 @@ function mapPersonRow(row) {
     emailConsentValue: row.emailConsentValue || '',
     smsConsentStatus: row.smsConsentStatus || '',
     smsConsentValue: row.smsConsentValue || '',
+    manualCheckStatus: row.manualCheckStatus || '',
   };
 }
 
@@ -170,6 +171,7 @@ export function createSqlStore(connectionString) {
         emailConsentValue: '',
         smsConsentStatus: '',
         smsConsentValue: '',
+        manualCheckStatus: '',
       };
     },
     async listPeople() {
@@ -814,11 +816,13 @@ export function createSqlStore(connectionString) {
             row.channel === 'sms'
               ? 'sms_consent_status = @status, sms_consent_value = @value'
               : 'email_consent_status = @status, email_consent_value = @value';
-          await new sql.Request(tx)
-            .input('id', sql.NVarChar, personId)
-            .input('status', sql.NVarChar, row.decision)
-            .input('value', sql.NVarChar, row.contactValue)
-            .query(`UPDATE dbo.people SET ${columns} WHERE id = @id`);
+          if (row.channel !== 'manual') {
+            await new sql.Request(tx)
+              .input('id', sql.NVarChar, personId)
+              .input('status', sql.NVarChar, row.decision)
+              .input('value', sql.NVarChar, row.contactValue)
+              .query(`UPDATE dbo.people SET ${columns} WHERE id = @id`);
+          }
           await new sql.Request(tx)
             .input('id', sql.NVarChar, `consent-event-${randomUUID()}`)
             .input('personId', sql.NVarChar, personId)
@@ -837,8 +841,9 @@ export function createSqlStore(connectionString) {
                 (@id, @personId, @requestId, @channel, @decision, @contactValue, @verifiedBy, @wordingVersion, @wording, @now)`,
             );
         }
-        await new sql.Request(tx).input('id', sql.NVarChar, personId).query(
-          `UPDATE dbo.people SET auto_communications_enabled =
+        const manualCheck = decisions.find((row) => row.channel === 'manual')?.decision || null;
+        await new sql.Request(tx).input('id', sql.NVarChar, personId).input('manualCheck', sql.NVarChar, manualCheck).query(
+          `UPDATE dbo.people SET manual_check_status = @manualCheck, auto_communications_enabled =
              CASE WHEN email_consent_status LIKE 'granted%' OR sms_consent_status LIKE 'granted%' THEN 1 ELSE 0 END
            WHERE id = @id`,
         );

@@ -57,6 +57,7 @@ export function createMemoryStore() {
           emailConsentValue: '',
           smsConsentStatus: '',
           smsConsentValue: '',
+          manualCheckStatus: '',
         };
         db.people.push(person);
       } else {
@@ -326,10 +327,13 @@ export function createMemoryStore() {
       const person = db.people.find((p) => p.id === personId);
       if (!person) throw new NotFoundError('Person not found.');
       for (const row of decisions) {
-        person[`${row.channel}ConsentStatus`] = row.decision;
-        person[`${row.channel}ConsentValue`] = row.contactValue;
+        if (row.channel !== 'manual') {
+          person[`${row.channel}ConsentStatus`] = row.decision;
+          person[`${row.channel}ConsentValue`] = row.contactValue;
+        }
         db.consentEvents.push({ personId, requestId, wordingVersion, createdAt: now, ...row });
       }
+      person.manualCheckStatus = decisions.find((row) => row.channel === 'manual')?.decision || '';
       person.autoCommunicationsEnabled = [person.emailConsentStatus, person.smsConsentStatus].some((s) =>
         s.startsWith('granted'),
       );

@@ -160,6 +160,19 @@ test('the staff checkbox alone sends nothing, and a no to texts also stops one-o
   assert.equal(result.skippedNoConsent, 1);
 
   const token = await linkToken(store, person);
-  await submitConsent(store, token, { email: false, sms: false }, { env, now });
+  await submitConsent(store, token, { email: false, sms: false, manualCheck: true }, { env, now });
   await assert.rejects(() => sendLeaseBalanceNotice(store, lease.id, { env: live, now }), /no email or phone/);
+});
+
+test('choosing no messages requires agreeing to check and pay without notices', async () => {
+  const { store, person } = await setup();
+  const token = await emailedToken(store, person);
+  await assert.rejects(() => submitConsent(store, token, { email: false, sms: false }, { env, now }), /pay on time/);
+  assert.equal((await store.listConsentEvents(person.id)).length, 0);
+  const view = await submitConsent(store, token, { email: false, sms: false, manualCheck: true }, { env, now });
+  assert.equal(view.manualCheck.accepted, true);
+  const event = (await store.listConsentEvents(person.id)).find((row) => row.channel === 'manual');
+  assert.match(event.wording, /does not change what I owe/);
+  await submitConsent(store, token, { email: true, sms: false }, { env, now });
+  assert.equal((await store.getPerson(person.id)).manualCheckStatus, '', 'choosing messages replaces it');
 });

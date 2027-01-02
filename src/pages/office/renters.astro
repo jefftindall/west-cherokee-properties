@@ -149,7 +149,11 @@ import OfficeNav from '../../components/OfficeNav.astro';
                   <td>${person.email || contact || '—'}</td>
                   <td>${person.phone || '—'}</td>
                   <td>${auto}</td>
-                  <td class="py-2 text-xs">Email: ${consentLabel(person, 'email')}<br />Texts: ${consentLabel(person, 'sms')}</td>
+                  <td class="py-2 text-xs">Email: ${consentLabel(person, 'email')}<br />Texts: ${consentLabel(person, 'sms')}${
+                    person.manualCheckStatus
+                      ? `<br />Agreed to check and pay without notices${person.manualCheckStatus === 'accepted_preview' ? ' (test only)' : ''}`
+                      : ''
+                  }</td>
                   <td class="py-2">
                     <button type="button" class="btn-ghost px-2 py-1 text-xs" data-edit="${person.id}">Edit</button>
                     <a class="btn-ghost px-2 py-1 text-xs" href="/office/leases?personId=${encodeURIComponent(person.id)}">Create lease</a>
