@@ -15,7 +15,7 @@ Prod raises an Azure Monitor alert when `rentDailyJobs` has no successful log fo
 
 One run executes three steps in order inside a single Azure SQL wake window: invoice creation (10 days before the 1st), late fees (after grace), then tenant communications. A failing step does not skip the later ones; the invocation is marked failed and the per-step summary is logged to Application Insights.
 
-What each step actually does is still gated by app settings from Terraform: `RENT_PAYMENTS_ENABLED` (portal online payment; charges are always created in SQL), `RENT_COMMUNICATIONS_ENABLED` / `RENT_COMMUNICATIONS_PREVIEW` (automatic tenant email/SMS; preview delivers email to `CONTACT_NOTIFY_EMAIL` and SMS to `ALERT_PHONE`). SMS uses Sent (`SENT_API_KEY`; `SENT_SANDBOX=true` accepts texts without delivering them; staging leaves it off because preview already sends every tenant text to `ALERT_PHONE`). The communications step also skips any renter whose `people.auto_communications_enabled` is off (default). Explicit office one-off notices do not use this job. The job refuses to run if `SQL_CONNECTION_STRING` is missing.
+What each step actually does is still gated by app settings from Terraform: `RENT_PAYMENTS_ENABLED` (portal online payment; charges are always created in SQL), `RENT_COMMUNICATIONS_ENABLED` / `RENT_COMMUNICATIONS_PREVIEW` (automatic tenant email/SMS; preview delivers email to `CONTACT_NOTIFY_EMAIL` and SMS to `ALERT_PHONE`). SMS uses Sent (`SENT_API_KEY`). Preview must be on outside prod. The communications step also skips any renter whose `people.auto_communications_enabled` is off (default). Explicit office one-off notices do not use this job. The job refuses to run if `SQL_CONNECTION_STRING` is missing.
 
 ## Deploy
 

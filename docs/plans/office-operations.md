@@ -76,7 +76,7 @@ Site is `output: 'static'`. Do **not** use runtime Astro `[id].astro` for SQL re
 | OP-18 | planned | 6 | SMS pager (`ALERT-PHONE`, Sent SMS via `sendStaffSms`); hourly repeat max once per 24h per incident |
 | OP-19 | planned | 6 | `/office/operations` UI; Azure Monitor backup alerts |
 | OP-20 | planned | 6 | Runbook `docs/runbooks/workflow-monitoring.md`; rotate-secrets entry for `ALERT-PHONE` / `SENT-API-KEY` |
-| OP-30 | done | 2 | Sent client (`sentNotify.js`), shared-KV `SENT-API-KEY` + `ALERT-PHONE`, SWA/jobs wiring, `SENT_SANDBOX` on non-prod |
+| OP-30 | done | 2 | Sent client (`sentNotify.js`), shared-KV `SENT-API-KEY` + `ALERT-PHONE`, SWA/jobs wiring |
 | OP-31 | done | 2 | Dual-channel renter comms (ACS email + Sent SMS) under same consent/one-off/preview gates; `communication_log` channel columns |
 | OP-32 | done | 2 | Contact-form staff SMS to `ALERT-PHONE` (best-effort after ACS email) |
 | OP-21 | done | 1 | Manual payment entry (`POST /api/office/payments`); dashboard rent roll (current + next month) with progress |
@@ -107,7 +107,7 @@ Suggested PR sequence: OP-01–04 → OP-05–09 → OP-10–12 → OP-13–14 �
 
 **Portal payments:** tenants choose the amount on `/portal/invoices`, never in Stripe. Minimum $100 (or the full balance when it is under $100), maximum the balance not already processing. The page and the due/grace emails (and SMS twins) state that the $50 late fee is added unless the full balance is paid by the end of the grace period.
 
-**Feature flags:** `RENT_PAYMENTS_ENABLED` (online payment), `RENT_COMMUNICATIONS_ENABLED` / `RENT_COMMUNICATIONS_PREVIEW` (auto scheduler + preview inbox). One-off staff sends use ACS/Sent without requiring `ENABLED`; preview redirects email to `CONTACT_NOTIFY_EMAIL` and SMS to `ALERT_PHONE`. Staging sets `SENT_SANDBOX=false` with preview on, so test texts are really delivered, but only to `ALERT_PHONE`.
+**Feature flags:** `RENT_PAYMENTS_ENABLED` (online payment), `RENT_COMMUNICATIONS_ENABLED` / `RENT_COMMUNICATIONS_PREVIEW` (auto scheduler + preview inbox). One-off staff sends use ACS/Sent without requiring `ENABLED`; preview redirects email to `CONTACT_NOTIFY_EMAIL` and SMS to `ALERT_PHONE`. Preview is required outside prod (Terraform enforces it), so test texts are really delivered, but only to `ALERT_PHONE`.
 
 **Hosting:** timers cannot run on SWA managed Functions (HTTP triggers only). All timers live in `api/src/jobs/` and deploy to the standalone jobs Function App ([rent-jobs.md](../runbooks/rent-jobs.md)). Prefer adding steps to an existing daily run over new timers: each separate run wakes Azure SQL serverless for another 60-minute auto-pause window. Future timers (OP-15 digest, OP-17 monitor) follow the same pattern.
 

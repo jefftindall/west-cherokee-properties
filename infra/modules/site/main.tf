@@ -91,7 +91,6 @@ resource "azurerm_static_web_app" "main" {
     ACS_EMAIL_SENDER             = data.azurerm_key_vault_secret.acs_email_sender.value
     SENT_API_KEY                 = data.azurerm_key_vault_secret.sent_api_key.value
     ALERT_PHONE                  = data.azurerm_key_vault_secret.alert_phone.value
-    SENT_SANDBOX                 = var.sent_sandbox ? "true" : "false"
     ALLOWED_USER_IDS             = data.azurerm_key_vault_secret.allowed_user_ids.value
     AAD_CLIENT_ID                = azuread_application.swa.client_id
     AAD_CLIENT_SECRET            = azuread_application_password.swa.value
@@ -110,8 +109,8 @@ resource "azurerm_static_web_app" "main" {
 
   lifecycle {
     precondition {
-      condition     = var.environment == "prod" || var.sent_sandbox || var.rent_communications_preview
-      error_message = "Outside prod, set sent_sandbox or rent_communications_preview so test texts cannot reach tenants."
+      condition     = var.environment == "prod" || var.rent_communications_preview
+      error_message = "Outside prod, rent_communications_preview must be true so test emails and texts cannot reach tenants."
     }
   }
 }
