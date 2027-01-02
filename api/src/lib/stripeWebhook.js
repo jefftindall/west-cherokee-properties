@@ -1,5 +1,6 @@
 import Stripe from 'stripe';
 import { markInvoicePaid } from './invoices.js';
+import { applyStripeCorrectionEvent, isStripeCorrectionEvent } from './ledger.js';
 import { applyRentCheckoutEvent, isRentCheckoutEvent } from './rentPayments.js';
 import { getStore } from './store.js';
 
@@ -72,10 +73,7 @@ async function applyLegacyInvoicePaid(event, store) {
 
 export async function applyStripeLedgerEvent(event, store = getStore(), stripe = null) {
   if (isRentCheckoutEvent(event)) return applyRentCheckoutEvent(event, store, stripe);
-  if (event?.type === 'charge.refunded') {
-    // Refunds are issued by staff in the Stripe Dashboard; staff adjust the SQL balance by hand.
-    return { applied: false, kind: 'refund_needs_review' };
-  }
+  if (isStripeCorrectionEvent(event)) return applyStripeCorrectionEvent(event, store);
   if (event?.type === 'invoice.paid') return applyLegacyInvoicePaid(event, store);
   return { applied: false, kind: 'ignored' };
 }

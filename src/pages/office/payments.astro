@@ -63,6 +63,7 @@ import OfficeNav from '../../components/OfficeNav.astro';
       bindApiFetchStatus,
       clearErrorBanner,
       clearLoading,
+      escapeHtml,
       renderLoading,
       setButtonBusy,
       showApiExhaustedBanner,
@@ -169,7 +170,9 @@ import OfficeNav from '../../components/OfficeNav.astro';
               .map(
                 (row: {
                   payment: {
+                    id: string;
                     amountCents: number;
+                    reversedCents?: number;
                     method: string;
                     source: string;
                     createdAt: string;
@@ -180,12 +183,25 @@ import OfficeNav from '../../components/OfficeNav.astro';
                   unit?: { label: string } | null;
                 }) => {
                   const when = new Date(row.payment.createdAt).toLocaleDateString('en-US');
-                  const tenant = row.person?.displayName || 'Tenant';
+                  const tenant = escapeHtml(row.person?.displayName || 'Tenant');
                   const unit = row.unit ? `Unit ${row.unit.label}` : '';
                   const period = row.invoice?.periodStart?.slice(0, 7) || '';
                   const method = row.payment.method || row.payment.source;
-                  const note = row.payment.notes ? ` · ${row.payment.notes}` : '';
-                  return `<li class="rounded border border-line bg-panel p-3">${when} · ${tenant} ${unit} · ${period} · ${formatMoney(row.payment.amountCents)} · ${method}${note}</li>`;
+                  const note = row.payment.notes ? ` · ${escapeHtml(row.payment.notes)}` : '';
+                  const reversed = Number(row.payment.reversedCents || 0);
+                  const reversedNote = reversed
+                    ? ` · <strong>${reversed >= row.payment.amountCents ? 'Reversed' : `${formatMoney(reversed)} reversed`}</strong>`
+                    : '';
+                  const reverseForm =
+                    row.payment.source === 'manual' && !reversed
+                      ? `<details class="mt-2"><summary class="cursor-pointer text-pine">Reverse this payment</summary>
+                          <form class="reverse-form mt-2 flex flex-wrap items-end gap-3" data-payment-id="${row.payment.id}">
+                            <div><label for="reason-${row.payment.id}">Reason</label>
+                            <input id="reason-${row.payment.id}" name="reason" maxlength="500" required placeholder="Check bounced" /></div>
+                            <button class="btn-secondary" type="submit">Reverse ${formatMoney(row.payment.amountCents)}</button>
+                          </form></details>`
+                      : '';
+                  return `<li class="rounded border border-line bg-panel p-3">${when} · ${tenant} ${unit} · ${period} · ${formatMoney(row.payment.amountCents)} · ${method}${note}${reversedNote}${reverseForm}</li>`;
                 },
               )
               .join('')}</ul>`
@@ -196,6 +212,35 @@ import OfficeNav from '../../components/OfficeNav.astro';
         else showErrorBanner(errors, 'Office API is not reachable locally unless Functions are running.');
       }
     }
+
+    list?.addEventListener('submit', async (event) => {
+      const reverse = (event.target as HTMLElement).closest('form.reverse-form') as HTMLFormElement | null;
+      if (!reverse) return;
+      event.preventDefault();
+      clearErrorBanner(errors);
+      const button = reverse.querySelector('button') as HTMLButtonElement;
+      setButtonBusy(button, true, 'Reversing…');
+      try {
+        const res = await apiFetch(`/api/office/payments/${encodeURIComponent(reverse.dataset.paymentId || '')}/reverse`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: new FormData(reverse).get('reason') }),
+          onStatus: bindApiFetchStatus({ button, statusEl: status }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showErrorBanner(errors, json.error || 'Could not reverse the payment.');
+          return;
+        }
+        if (status) status.textContent = 'Payment reversed. The amount is owed again.';
+        await loadPayments();
+      } catch (err) {
+        if (isApiFetchExhausted(err)) showApiExhaustedBanner(errors, err);
+        else showErrorBanner(errors, 'Could not reverse the payment. Try again.');
+      } finally {
+        setButtonBusy(button, false);
+      }
+    });
 
     leaseSelect?.addEventListener('change', updateSuggestedAmount);
     monthInput.value = defaultMonthValue();

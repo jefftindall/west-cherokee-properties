@@ -14,6 +14,8 @@ Smoke covers public routes, robots/sitemap, and anonymous `/office` + `/portal` 
 
 Journeys cover the visitor path: home → properties → a leased home (maps / Zillow links, no apply CTA) → contact.
 
+The ledger tests also run against a real SQL Server when `TEST_SQL_CONNECTION_STRING` points at a throwaway database (they create and change rows; never use staging or prod).
+
 `BASE_URL` is required for Playwright.
 
 ```bash

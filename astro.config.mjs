@@ -46,6 +46,7 @@ export default defineConfig({
       filter: (page) =>
         !page.includes('/office') &&
         !page.includes('/portal') &&
+        !page.includes('/consent') &&
         !page.includes('/login'),
     }),
   ],

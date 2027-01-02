@@ -30,6 +30,12 @@ test.describe('public smoke', () => {
     await expect(page.getByRole('heading', { name: /Nothing for rent/i })).toBeVisible();
     await waitForOk(page, '/contact');
     await expect(page.getByRole('heading', { name: 'Contact' })).toBeVisible();
+    await waitForOk(page, '/privacy');
+    await expect(page.getByRole('heading', { name: 'Privacy policy' })).toBeVisible();
+    await waitForOk(page, '/terms');
+    await expect(page.getByRole('heading', { name: 'Text message program' })).toBeVisible();
+    await waitForOk(page, '/consent');
+    await expect(page.getByRole('heading', { name: 'What residents agree to' })).toBeVisible();
     await waitForOk(page, '/neighborhoods');
     await expect(page.getByRole('heading', { name: 'Two parts of town' })).toBeVisible();
     await waitForOk(page, '/neighborhoods/historic-downtown');

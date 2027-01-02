@@ -7,6 +7,7 @@ import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { APPLICATION_STATUSES, normalizeApplication } from './applications.js';
 import { assertUnitVacant, normalizeLease } from './leases.js';
 import { normalizeInvoice } from './invoices.js';
+import { LEDGER_CHANGED, normalizeAdjustment } from './ledgerAdjustments.js';
 import { normalizeServiceRequest } from './serviceRequests.js';
 import { ROLE } from './permissions.js';
 import { SEEDED_PROPERTIES, SEEDED_UNITS } from './propertySeed.js';
@@ -23,7 +24,7 @@ function parseJson(value, fallback) {
 }
 
 const PEOPLE_SELECT =
-  'id, display_name AS displayName, email, email_key AS emailKey, phone, stripe_customer_id AS stripeCustomerId, auto_communications_enabled AS autoCommunicationsEnabled';
+  'id, display_name AS displayName, email, email_key AS emailKey, phone, stripe_customer_id AS stripeCustomerId, auto_communications_enabled AS autoCommunicationsEnabled, email_consent_status AS emailConsentStatus, email_consent_value AS emailConsentValue, sms_consent_status AS smsConsentStatus, sms_consent_value AS smsConsentValue, manual_check_status AS manualCheckStatus';
 
 function mapPersonRow(row) {
   if (!row) return null;
@@ -31,6 +32,11 @@ function mapPersonRow(row) {
     ...row,
     stripeCustomerId: row.stripeCustomerId || '',
     autoCommunicationsEnabled: Boolean(row.autoCommunicationsEnabled),
+    emailConsentStatus: row.emailConsentStatus || '',
+    emailConsentValue: row.emailConsentValue || '',
+    smsConsentStatus: row.smsConsentStatus || '',
+    smsConsentValue: row.smsConsentValue || '',
+    manualCheckStatus: row.manualCheckStatus || '',
   };
 }
 
@@ -66,6 +72,39 @@ export function createSqlStore(connectionString) {
       INSERT INTO dbo.units (id, property_id, label, bedrooms, bathrooms, available) VALUES
       ${unitValues};
     `);
+  }
+
+  /** `request` starts a request on the pool or inside a transaction. */
+  async function insertInvoice(request, input) {
+    const row = normalizeInvoice({
+      ...input,
+      id: input.id || `inv-${randomUUID()}`,
+      status: input.status || 'open',
+      lateFeeCents: input.lateFeeCents ?? 0,
+    });
+    const dup = await request()
+      .input('leaseId', sql.NVarChar, row.leaseId)
+      .input('periodStart', sql.Date, row.periodStart)
+      .input('periodEnd', sql.Date, row.periodEnd)
+      .query(
+        'SELECT id FROM dbo.invoices WHERE lease_id = @leaseId AND period_start = @periodStart AND period_end = @periodEnd',
+      );
+    if (dup.recordset[0]) throw new ConflictError('An invoice already exists for that period.');
+    await request()
+      .input('id', sql.NVarChar, row.id)
+      .input('leaseId', sql.NVarChar, row.leaseId)
+      .input('periodStart', sql.Date, row.periodStart)
+      .input('periodEnd', sql.Date, row.periodEnd)
+      .input('amountCents', sql.Int, row.amountCents)
+      .input('paidCents', sql.Int, row.paidCents)
+      .input('status', sql.NVarChar, row.status)
+      .input('billingSource', sql.NVarChar, row.billingSource)
+      .input('lateFeeCents', sql.Int, row.lateFeeCents)
+      .query(
+        `INSERT INTO dbo.invoices (id, lease_id, period_start, period_end, amount_cents, paid_cents, status, billing_source, late_fee_cents)
+         VALUES (@id, @leaseId, @periodStart, @periodEnd, @amountCents, @paidCents, @status, @billingSource, @lateFeeCents)`,
+      );
+    return row;
   }
 
   return {
@@ -162,6 +201,11 @@ export function createSqlStore(connectionString) {
         phone: contact.phone,
         stripeCustomerId: '',
         autoCommunicationsEnabled: auto,
+        emailConsentStatus: '',
+        emailConsentValue: '',
+        smsConsentStatus: '',
+        smsConsentValue: '',
+        manualCheckStatus: '',
       };
     },
     async listPeople() {
@@ -301,9 +345,10 @@ export function createSqlStore(connectionString) {
           .input('rentCents', sql.Int, row.rentCents)
           .input('status', sql.NVarChar, row.status)
           .input('termsJson', sql.NVarChar, JSON.stringify(row.terms || {}))
+          .input('billingStartMonth', sql.Char(7), row.billingStartMonth || null)
           .query(
-            `INSERT INTO dbo.leases (id, unit_id, person_id, start_date, end_date, rent_cents, status, terms_json)
-             VALUES (@id, @unitId, @personId, @startDate, @endDate, @rentCents, @status, @termsJson)`,
+            `INSERT INTO dbo.leases (id, unit_id, person_id, start_date, end_date, rent_cents, status, terms_json, billing_start_month)
+             VALUES (@id, @unitId, @personId, @startDate, @endDate, @rentCents, @status, @termsJson, @billingStartMonth)`,
           );
       } catch (err) {
         if (String(err.message || '').includes('ux_leases_one_active_unit')) {
@@ -331,9 +376,10 @@ export function createSqlStore(connectionString) {
         .input('rentCents', sql.Int, row.rentCents)
         .input('status', sql.NVarChar, row.status)
         .input('termsJson', sql.NVarChar, JSON.stringify(row.terms || {}))
+        .input('billingStartMonth', sql.Char(7), row.billingStartMonth || null)
         .query(
           `UPDATE dbo.leases SET start_date = @startDate, end_date = @endDate, rent_cents = @rentCents,
-           status = @status, terms_json = @termsJson WHERE id = @id`,
+           status = @status, terms_json = @termsJson, billing_start_month = @billingStartMonth WHERE id = @id`,
         );
       if (!result.rowsAffected[0]) throw new NotFoundError('Lease not found.');
       return row;
@@ -344,10 +390,12 @@ export function createSqlStore(connectionString) {
         SELECT id, unit_id AS unitId, person_id AS personId,
                CONVERT(char(10), start_date, 23) AS startDate,
                CONVERT(char(10), end_date, 23) AS endDate,
-               rent_cents AS rentCents, status, terms_json AS termsJson
+               rent_cents AS rentCents, status, terms_json AS termsJson,
+               billing_start_month AS billingStartMonth
         FROM dbo.leases`);
       return result.recordset.map(({ termsJson, ...row }) => ({
         ...row,
+        billingStartMonth: row.billingStartMonth || '',
         terms: parseJson(termsJson, {}),
       }));
     },
@@ -364,32 +412,8 @@ export function createSqlStore(connectionString) {
       return rows.filter((row) => row.personId === personId);
     },
     async createInvoice(input) {
-      const row = normalizeInvoice({ ...input, id: input.id || `inv-${randomUUID()}`, status: input.status || 'open' });
       const p = await pool();
-      const dup = await p
-        .request()
-        .input('leaseId', sql.NVarChar, row.leaseId)
-        .input('periodStart', sql.Date, row.periodStart)
-        .input('periodEnd', sql.Date, row.periodEnd)
-        .query(
-          'SELECT id FROM dbo.invoices WHERE lease_id = @leaseId AND period_start = @periodStart AND period_end = @periodEnd',
-        );
-      if (dup.recordset[0]) throw new ConflictError('An invoice already exists for that period.');
-      await p
-        .request()
-        .input('id', sql.NVarChar, row.id)
-        .input('leaseId', sql.NVarChar, row.leaseId)
-        .input('periodStart', sql.Date, row.periodStart)
-        .input('periodEnd', sql.Date, row.periodEnd)
-        .input('amountCents', sql.Int, row.amountCents)
-        .input('paidCents', sql.Int, row.paidCents)
-        .input('status', sql.NVarChar, row.status)
-        .input('billingSource', sql.NVarChar, row.billingSource)
-        .query(
-          `INSERT INTO dbo.invoices (id, lease_id, period_start, period_end, amount_cents, paid_cents, status, billing_source)
-           VALUES (@id, @leaseId, @periodStart, @periodEnd, @amountCents, @paidCents, @status, @billingSource)`,
-        );
-      return row;
+      return insertInvoice(() => p.request(), input);
     },
     async listInvoices() {
       const p = await pool();
@@ -398,7 +422,7 @@ export function createSqlStore(connectionString) {
                CONVERT(char(10), period_start, 23) AS periodStart,
                CONVERT(char(10), period_end, 23) AS periodEnd,
                amount_cents AS amountCents, paid_cents AS paidCents, status,
-               billing_source AS billingSource,
+               billing_source AS billingSource, late_fee_cents AS lateFeeCents, late_fee_waived AS lateFeeWaived,
                stripe_invoice_id AS stripeInvoiceId,
                hosted_invoice_url AS hostedInvoiceUrl,
                receipt_url AS receiptUrl
@@ -424,12 +448,14 @@ export function createSqlStore(connectionString) {
         .input('status', sql.NVarChar, next.status)
         .input('amountCents', sql.Int, next.amountCents)
         .input('paidCents', sql.Int, Number(next.paidCents) || 0)
+        .input('lateFeeCents', sql.Int, next.lateFeeCents ?? null)
+        .input('lateFeeWaived', sql.Bit, next.lateFeeWaived ? 1 : 0)
         .input('stripeInvoiceId', sql.NVarChar, next.stripeInvoiceId || '')
         .input('hostedInvoiceUrl', sql.NVarChar, next.hostedInvoiceUrl || '')
         .input('receiptUrl', sql.NVarChar, next.receiptUrl || '')
         .query(
           `UPDATE dbo.invoices SET status = @status, amount_cents = @amountCents, paid_cents = @paidCents,
-           stripe_invoice_id = @stripeInvoiceId, hosted_invoice_url = @hostedInvoiceUrl, receipt_url = @receiptUrl
+           late_fee_cents = @lateFeeCents, late_fee_waived = @lateFeeWaived, stripe_invoice_id = @stripeInvoiceId, hosted_invoice_url = @hostedInvoiceUrl, receipt_url = @receiptUrl
            WHERE id = @id`,
         );
       return next;
@@ -534,16 +560,120 @@ export function createSqlStore(connectionString) {
         ? await req.input('invoiceId', sql.NVarChar, invoiceId).query(
             `SELECT id, invoice_id AS invoiceId, amount_cents AS amountCents, stripe_event_id AS stripeEventId,
                     stripe_payment_intent_id AS stripePaymentIntentId, receipt_url AS receiptUrl,
-                    source, method, notes, recorded_by AS recordedBy, created_at AS createdAt
+                    source, method, notes, recorded_by AS recordedBy, reversed_cents AS reversedCents, created_at AS createdAt
              FROM dbo.payments WHERE invoice_id = @invoiceId`,
           )
         : await req.query(
             `SELECT id, invoice_id AS invoiceId, amount_cents AS amountCents, stripe_event_id AS stripeEventId,
                     stripe_payment_intent_id AS stripePaymentIntentId, receipt_url AS receiptUrl,
-                    source, method, notes, recorded_by AS recordedBy, created_at AS createdAt
+                    source, method, notes, recorded_by AS recordedBy, reversed_cents AS reversedCents, created_at AS createdAt
              FROM dbo.payments`,
           );
       return result.recordset;
+    },
+    async getPaymentCheckoutByPaymentIntent(paymentIntentId) {
+      const p = await pool();
+      const result = await p
+        .request()
+        .input('paymentIntentId', sql.NVarChar, paymentIntentId)
+        .query('SELECT TOP 1 id FROM dbo.payment_checkouts WHERE stripe_payment_intent_id = @paymentIntentId');
+      return result.recordset[0] ? this.getPaymentCheckout(result.recordset[0].id) : null;
+    },
+    /** One correction: history row plus the invoice/payment change it describes, in one transaction. See ledger.js. */
+    async recordLedgerChange({ adjustment, newInvoice, invoice, payment }) {
+      const p = await pool();
+      const tx = new sql.Transaction(p);
+      await tx.begin();
+      let row;
+      let created = null;
+      try {
+        if (adjustment.stripeKey) {
+          const existing = await tx
+            .request()
+            .input('stripeKey', sql.NVarChar, adjustment.stripeKey)
+            .query('SELECT id FROM dbo.ledger_adjustments WITH (UPDLOCK, HOLDLOCK) WHERE stripe_key = @stripeKey');
+          if (existing.recordset[0]) {
+            await tx.rollback();
+            return { duplicate: true, adjustment: { id: existing.recordset[0].id } };
+          }
+        }
+        if (newInvoice) created = await insertInvoice(() => tx.request(), newInvoice);
+        if (invoice) {
+          const { patch, expected } = invoice;
+          const result = await tx
+            .request()
+            .input('id', sql.NVarChar, invoice.id)
+            .input('expectedAmount', sql.Int, expected.amountCents)
+            .input('expectedPaid', sql.Int, expected.paidCents)
+            .input('amountCents', sql.Int, patch.amountCents ?? null)
+            .input('paidCents', sql.Int, patch.paidCents ?? null)
+            .input('lateFeeCents', sql.Int, patch.lateFeeCents ?? null)
+            .input('lateFeeWaived', sql.Bit, patch.lateFeeWaived ?? null)
+            .input('status', sql.NVarChar, patch.status)
+            .query(
+              `UPDATE dbo.invoices SET amount_cents = COALESCE(@amountCents, amount_cents),
+                 paid_cents = COALESCE(@paidCents, paid_cents), late_fee_cents = COALESCE(@lateFeeCents, late_fee_cents),
+                 late_fee_waived = COALESCE(@lateFeeWaived, late_fee_waived), status = @status
+               WHERE id = @id AND amount_cents = @expectedAmount AND paid_cents = @expectedPaid`,
+            );
+          if (!result.rowsAffected[0]) throw new ConflictError(LEDGER_CHANGED);
+        }
+        if (payment) {
+          const result = await tx
+            .request()
+            .input('id', sql.NVarChar, payment.id)
+            .input('expected', sql.Int, payment.expectedReversedCents)
+            .input('reversedCents', sql.Int, payment.reversedCents)
+            .query('UPDATE dbo.payments SET reversed_cents = @reversedCents WHERE id = @id AND reversed_cents = @expected');
+          if (!result.rowsAffected[0]) throw new ConflictError(LEDGER_CHANGED);
+        }
+        row = normalizeAdjustment({ ...adjustment, invoiceId: created?.id || adjustment.invoiceId });
+        await tx
+          .request()
+          .input('id', sql.NVarChar, row.id)
+          .input('kind', sql.NVarChar, row.kind)
+          .input('leaseId', sql.NVarChar, row.leaseId)
+          .input('invoiceId', sql.NVarChar, row.invoiceId)
+          .input('paymentId', sql.NVarChar, row.paymentId)
+          .input('amountCents', sql.Int, row.amountCents)
+          .input('reason', sql.NVarChar, row.reason)
+          .input('recordedBy', sql.NVarChar, row.recordedBy)
+          .input('paymentIntentId', sql.NVarChar, row.stripePaymentIntentId)
+          .input('stripeKey', sql.NVarChar, row.stripeKey)
+          .input('createdAt', sql.DateTime2, new Date(row.createdAt))
+          .query(
+            `INSERT INTO dbo.ledger_adjustments (id, kind, lease_id, invoice_id, payment_id, amount_cents, reason,
+               recorded_by, stripe_payment_intent_id, stripe_key, created_at)
+             VALUES (@id, @kind, @leaseId, @invoiceId, @paymentId, @amountCents, @reason,
+               @recordedBy, @paymentIntentId, @stripeKey, @createdAt)`,
+          );
+        await tx.commit();
+      } catch (err) {
+        await tx.rollback().catch(() => {});
+        throw err;
+      }
+      return {
+        duplicate: false,
+        adjustment: row,
+        invoice: created || (invoice ? await this.getInvoice(invoice.id) : null),
+        payment: payment ? (await this.listPayments()).find((entry) => entry.id === payment.id) : null,
+      };
+    },
+    async listLedgerAdjustments({ leaseId, stripePaymentIntentId } = {}) {
+      const p = await pool();
+      const result = await p
+        .request()
+        .input('leaseId', sql.NVarChar, leaseId || null)
+        .input('paymentIntentId', sql.NVarChar, stripePaymentIntentId || null)
+        .query(
+          `SELECT id, kind, lease_id AS leaseId, invoice_id AS invoiceId, payment_id AS paymentId,
+                  amount_cents AS amountCents, reason, recorded_by AS recordedBy,
+                  stripe_payment_intent_id AS stripePaymentIntentId, stripe_key AS stripeKey, created_at AS createdAt
+           FROM dbo.ledger_adjustments
+           WHERE (@leaseId IS NULL OR lease_id = @leaseId)
+             AND (@paymentIntentId IS NULL OR stripe_payment_intent_id = @paymentIntentId)`,
+        );
+      return result.recordset.map((entry) => ({ ...entry, createdAt: entry.createdAt.toISOString() }));
     },
     async createServiceRequest(input) {
       const row = normalizeServiceRequest({
@@ -694,6 +824,158 @@ export function createSqlStore(connectionString) {
              FROM dbo.communication_log ORDER BY sent_date DESC`,
           );
       return result.recordset;
+    },
+    async createConsentRequest({ personId, tokenHash, source, verifiedEmail = '', createdBy = '', expiresAt }) {
+      const id = `consent-${randomUUID()}`;
+      const p = await pool();
+      await p
+        .request()
+        .input('id', sql.NVarChar, id)
+        .input('personId', sql.NVarChar, personId)
+        .input('tokenHash', sql.Char(64), tokenHash)
+        .input('source', sql.NVarChar, source)
+        .input('verifiedEmail', sql.NVarChar, verifiedEmail)
+        .input('createdBy', sql.NVarChar, createdBy)
+        .input('expiresAt', sql.DateTime2, expiresAt)
+        .query(
+          `INSERT INTO dbo.consent_requests (id, person_id, token_hash, source, verified_email, created_by, expires_at)
+           VALUES (@id, @personId, @tokenHash, @source, @verifiedEmail, @createdBy, @expiresAt)`,
+        );
+      return { id, personId, source, verifiedEmail, createdBy, expiresAt };
+    },
+    async getConsentRequestByTokenHash(tokenHash) {
+      const p = await pool();
+      const result = await p.request().input('tokenHash', sql.Char(64), tokenHash).query(
+        `SELECT id, person_id AS personId, source, verified_email AS verifiedEmail,
+                created_by AS createdBy, expires_at AS expiresAt
+         FROM dbo.consent_requests WHERE token_hash = @tokenHash`,
+      );
+      return result.recordset[0] || null;
+    },
+    /** Save a new code unless one went out too recently or the send limit is reached. Returns true when saved. */
+    async reserveConsentCode({ requestId, channel, codeHash, sentTo, now, expiresAt, cooldownBefore, maxSends }) {
+      const p = await pool();
+      const req = () =>
+        p
+          .request()
+          .input('requestId', sql.NVarChar, requestId)
+          .input('channel', sql.NVarChar, channel)
+          .input('codeHash', sql.Char(64), codeHash)
+          .input('sentTo', sql.NVarChar, sentTo)
+          .input('now', sql.DateTime2, now)
+          .input('expiresAt', sql.DateTime2, expiresAt)
+          .input('cooldownBefore', sql.DateTime2, cooldownBefore)
+          .input('maxSends', sql.Int, maxSends);
+      const updated = await req().query(
+        `UPDATE dbo.consent_codes
+         SET code_hash = @codeHash, sent_to = @sentTo, attempts = 0, sends = sends + 1,
+             last_sent_at = @now, expires_at = @expiresAt
+         WHERE request_id = @requestId AND channel = @channel
+           AND sends < @maxSends AND last_sent_at <= @cooldownBefore`,
+      );
+      if (updated.rowsAffected[0]) return true;
+      const inserted = await req().query(
+        `INSERT INTO dbo.consent_codes (request_id, channel, code_hash, sent_to, last_sent_at, expires_at)
+         SELECT @requestId, @channel, @codeHash, @sentTo, @now, @expiresAt
+         WHERE NOT EXISTS (
+           SELECT 1 FROM dbo.consent_codes WITH (UPDLOCK, HOLDLOCK)
+           WHERE request_id = @requestId AND channel = @channel
+         )`,
+      );
+      return Boolean(inserted.rowsAffected[0]);
+    },
+    async getConsentCode(requestId, channel) {
+      const p = await pool();
+      const result = await p
+        .request()
+        .input('requestId', sql.NVarChar, requestId)
+        .input('channel', sql.NVarChar, channel)
+        .query(
+          `SELECT sent_to AS sentTo, attempts, sends, last_sent_at AS lastSentAt, expires_at AS expiresAt
+           FROM dbo.consent_codes WHERE request_id = @requestId AND channel = @channel`,
+        );
+      return result.recordset[0] || null;
+    },
+    /** A code that never went out must not block the next try. */
+    async releaseConsentCode(requestId, channel) {
+      const p = await pool();
+      await p
+        .request()
+        .input('requestId', sql.NVarChar, requestId)
+        .input('channel', sql.NVarChar, channel)
+        .query(
+          `UPDATE dbo.consent_codes SET last_sent_at = '2000-01-01', expires_at = '2000-01-01'
+           WHERE request_id = @requestId AND channel = @channel`,
+        );
+    },
+    /** Count one guess atomically, then return the row to compare. Null when expired or out of guesses. */
+    async takeConsentCodeAttempt({ requestId, channel, now, maxAttempts }) {
+      const p = await pool();
+      const result = await p
+        .request()
+        .input('requestId', sql.NVarChar, requestId)
+        .input('channel', sql.NVarChar, channel)
+        .input('now', sql.DateTime2, now)
+        .input('maxAttempts', sql.Int, maxAttempts)
+        .query(
+          `UPDATE dbo.consent_codes SET attempts = attempts + 1
+           OUTPUT inserted.code_hash AS codeHash, inserted.sent_to AS sentTo
+           WHERE request_id = @requestId AND channel = @channel
+             AND attempts < @maxAttempts AND expires_at > @now`,
+        );
+      return result.recordset[0] || null;
+    },
+    /** Write every decision, its audit row, and the master switch together. */
+    async recordConsentDecisions({ personId, requestId, decisions, wordingVersion, now }) {
+      const p = await pool();
+      const tx = new sql.Transaction(p);
+      await tx.begin();
+      try {
+        for (const row of decisions) {
+          const columns =
+            row.channel === 'sms'
+              ? 'sms_consent_status = @status, sms_consent_value = @value'
+              : 'email_consent_status = @status, email_consent_value = @value';
+          if (row.channel !== 'manual') {
+            await new sql.Request(tx)
+              .input('id', sql.NVarChar, personId)
+              .input('status', sql.NVarChar, row.decision)
+              .input('value', sql.NVarChar, row.contactValue)
+              .query(`UPDATE dbo.people SET ${columns} WHERE id = @id`);
+          }
+          await new sql.Request(tx)
+            .input('id', sql.NVarChar, `consent-event-${randomUUID()}`)
+            .input('personId', sql.NVarChar, personId)
+            .input('requestId', sql.NVarChar, requestId)
+            .input('channel', sql.NVarChar, row.channel)
+            .input('decision', sql.NVarChar, row.decision)
+            .input('contactValue', sql.NVarChar, row.contactValue)
+            .input('verifiedBy', sql.NVarChar, row.verifiedBy)
+            .input('wordingVersion', sql.NVarChar, wordingVersion)
+            .input('wording', sql.NVarChar(sql.MAX), row.wording)
+            .input('now', sql.DateTime2, now)
+            .query(
+              `INSERT INTO dbo.consent_events
+                (id, person_id, request_id, channel, decision, contact_value, verified_by, wording_version, wording, created_at)
+               VALUES
+                (@id, @personId, @requestId, @channel, @decision, @contactValue, @verifiedBy, @wordingVersion, @wording, @now)`,
+            );
+        }
+        const manualCheck = decisions.find((row) => row.channel === 'manual')?.decision || null;
+        await new sql.Request(tx).input('id', sql.NVarChar, personId).input('manualCheck', sql.NVarChar, manualCheck).query(
+          `UPDATE dbo.people SET manual_check_status = @manualCheck, auto_communications_enabled =
+             CASE WHEN email_consent_status LIKE 'granted%' OR sms_consent_status LIKE 'granted%' THEN 1 ELSE 0 END
+           WHERE id = @id`,
+        );
+        await new sql.Request(tx)
+          .input('requestId', sql.NVarChar, requestId)
+          .query('DELETE FROM dbo.consent_codes WHERE request_id = @requestId');
+        await tx.commit();
+      } catch (err) {
+        await tx.rollback().catch(() => {});
+        throw err;
+      }
+      return this.getPerson(personId);
     },
     async listOfficeUsers() {
       const p = await pool();

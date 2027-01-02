@@ -58,6 +58,68 @@ BEGIN
   ALTER TABLE dbo.people ADD auto_communications_enabled BIT NOT NULL CONSTRAINT df_people_auto_comms DEFAULT 0;
 END;
 
+-- Per-channel consent the renter confirmed themselves. Status: NULL (never asked), granted, granted_preview
+-- (confirmed while messages were redirected to staff; never valid for live sends), or declined.
+-- manual_check_status: accepted (or accepted_preview) when a renter who chose no messages agreed to check their
+-- balance and pay on time without notices; NULL otherwise.
+-- *_consent_value is the address that was confirmed; consent lapses when the contact on file changes.
+IF COL_LENGTH('dbo.people', 'email_consent_status') IS NULL
+BEGIN
+  ALTER TABLE dbo.people ADD
+    email_consent_status NVARCHAR(20) NULL,
+    email_consent_value NVARCHAR(320) NULL,
+    sms_consent_status NVARCHAR(20) NULL,
+    sms_consent_value NVARCHAR(32) NULL,
+    manual_check_status NVARCHAR(20) NULL;
+END;
+
+IF OBJECT_ID('dbo.consent_requests', 'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.consent_requests (
+    id NVARCHAR(64) NOT NULL PRIMARY KEY,
+    person_id NVARCHAR(64) NOT NULL REFERENCES dbo.people(id),
+    token_hash CHAR(64) NOT NULL UNIQUE,
+    source NVARCHAR(20) NOT NULL,
+    verified_email NVARCHAR(320) NOT NULL CONSTRAINT df_consent_requests_verified_email DEFAULT '',
+    created_by NVARCHAR(320) NOT NULL CONSTRAINT df_consent_requests_created_by DEFAULT '',
+    expires_at DATETIME2 NOT NULL,
+    created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+  );
+END;
+
+IF OBJECT_ID('dbo.consent_codes', 'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.consent_codes (
+    request_id NVARCHAR(64) NOT NULL REFERENCES dbo.consent_requests(id),
+    channel NVARCHAR(10) NOT NULL,
+    code_hash CHAR(64) NOT NULL,
+    sent_to NVARCHAR(320) NOT NULL,
+    attempts INT NOT NULL CONSTRAINT df_consent_codes_attempts DEFAULT 0,
+    sends INT NOT NULL CONSTRAINT df_consent_codes_sends DEFAULT 1,
+    last_sent_at DATETIME2 NOT NULL,
+    expires_at DATETIME2 NOT NULL,
+    PRIMARY KEY (request_id, channel)
+  );
+END;
+
+-- Append-only record of every choice, with the wording shown (full address filled in).
+IF OBJECT_ID('dbo.consent_events', 'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.consent_events (
+    id NVARCHAR(64) NOT NULL PRIMARY KEY,
+    person_id NVARCHAR(64) NOT NULL REFERENCES dbo.people(id),
+    request_id NVARCHAR(64) NOT NULL REFERENCES dbo.consent_requests(id),
+    channel NVARCHAR(10) NOT NULL,
+    decision NVARCHAR(20) NOT NULL,
+    contact_value NVARCHAR(320) NOT NULL,
+    verified_by NVARCHAR(20) NOT NULL,
+    wording_version NVARCHAR(20) NOT NULL,
+    wording NVARCHAR(MAX) NOT NULL,
+    created_at DATETIME2 NOT NULL
+  );
+  CREATE INDEX ix_consent_events_person ON dbo.consent_events(person_id, created_at);
+END;
+
 IF OBJECT_ID('dbo.office_users', 'U') IS NULL
 BEGIN
   CREATE TABLE dbo.office_users (
@@ -247,4 +309,55 @@ BEGIN
     updated_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
   );
   CREATE INDEX ix_payment_checkouts_lease ON dbo.payment_checkouts(lease_id, status);
+END;
+
+-- First month billed on this site (YYYY-MM). Empty = the lease start. Earlier months were billed elsewhere.
+IF COL_LENGTH('dbo.leases', 'billing_start_month') IS NULL
+BEGIN
+  ALTER TABLE dbo.leases ADD billing_start_month CHAR(7) NULL;
+END;
+
+-- Late fee included in amount_cents. NULL = charge from before this column; the fee is inferred from the amount.
+IF COL_LENGTH('dbo.invoices', 'late_fee_cents') IS NULL
+BEGIN
+  ALTER TABLE dbo.invoices ADD late_fee_cents INT NULL;
+END;
+
+IF COL_LENGTH('dbo.invoices', 'late_fee_waived') IS NULL
+BEGIN
+  ALTER TABLE dbo.invoices ADD late_fee_waived BIT NOT NULL CONSTRAINT df_invoices_late_fee_waived DEFAULT 0;
+END;
+
+-- Part of this payment taken back by a staff reversal, refund, or dispute.
+IF COL_LENGTH('dbo.payments', 'reversed_cents') IS NULL
+BEGIN
+  ALTER TABLE dbo.payments ADD reversed_cents INT NOT NULL CONSTRAINT df_payments_reversed_cents DEFAULT 0;
+END;
+
+-- History of every correction to a charge or payment. Rows are never updated or deleted.
+IF OBJECT_ID('dbo.ledger_adjustments', 'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.ledger_adjustments (
+    id NVARCHAR(64) NOT NULL PRIMARY KEY,
+    kind NVARCHAR(32) NOT NULL,
+    lease_id NVARCHAR(64) NOT NULL REFERENCES dbo.leases(id),
+    invoice_id NVARCHAR(64) NULL REFERENCES dbo.invoices(id),
+    payment_id NVARCHAR(64) NULL REFERENCES dbo.payments(id),
+    amount_cents INT NOT NULL,
+    reason NVARCHAR(500) NOT NULL,
+    recorded_by NVARCHAR(320) NOT NULL,
+    stripe_payment_intent_id NVARCHAR(64) NULL,
+    stripe_key NVARCHAR(255) NULL,
+    created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+  );
+  CREATE INDEX ix_ledger_adjustments_lease ON dbo.ledger_adjustments(lease_id);
+  CREATE UNIQUE INDEX ux_ledger_adjustments_stripe_key
+    ON dbo.ledger_adjustments(stripe_key)
+    WHERE stripe_key IS NOT NULL;
+END;
+
+-- Portal payments store checkout:<sessionId>:<invoiceId>, which is longer than the original 64 characters.
+IF COL_LENGTH('dbo.payments', 'stripe_event_id') < 510
+BEGIN
+  ALTER TABLE dbo.payments ALTER COLUMN stripe_event_id NVARCHAR(255) NULL;
 END;

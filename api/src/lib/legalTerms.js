@@ -1,5 +1,6 @@
 /** Merge fields for Georgia eviction notices and affidavits of service. */
 
+import { invoiceRemainingCents } from './invoices.js';
 import { formatMoney, UNIT_LEASE_DEFAULTS } from './leaseTerms.js';
 
 export const WCP_LANDLORD = {
@@ -42,7 +43,7 @@ export function tenantNamesFromLease({ lease, person } = {}) {
 export function computeOpenBalanceCents(leaseId, invoices = []) {
   return (invoices || [])
     .filter((invoice) => invoice.leaseId === leaseId && invoice.status !== 'paid')
-    .reduce((sum, invoice) => sum + Number(invoice.amountCents || 0), 0);
+    .reduce((sum, invoice) => sum + invoiceRemainingCents(invoice), 0);
 }
 
 export function oldestUnpaidPeriod(invoices = [], leaseId) {

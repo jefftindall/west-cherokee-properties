@@ -9,6 +9,15 @@ import { officeCaller, permissionGate } from '../lib/officeAccess.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { approveApplication } from '../lib/applications.js';
 import { OCCUPANT_RELATIONSHIPS, resolveLeaseHousehold } from '../lib/household.js';
+import { createConsentLink, emailConsentRequest } from '../lib/consent.js';
+import {
+  adjustCharge,
+  assertBillingStartCanChange,
+  createOpeningBalance,
+  reverseManualPayment,
+  waiveLateFee,
+} from '../lib/ledger.js';
+import { assertBillablePeriod } from '../lib/leases.js';
 import { getStore } from '../lib/store.js';
 import { buildUnitDetail } from '../lib/unitDetail.js';
 import { buildDashboard, buildRentRoll } from '../lib/unitHealth.js';
@@ -21,6 +30,9 @@ import {
   recordLeasePeriodPayment,
   recordManualPayment,
 } from '../lib/payments.js';
+
+const reasonSchema = z.string().trim().min(1, 'A reason is required.').max(500);
+const billingStartMonthSchema = z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}$/)]);
 
 const additionalOccupantSchema = z.object({
   name: z.string().trim().min(1).max(200),
@@ -114,12 +126,13 @@ app.http('officeUnitGet', {
       err.name = 'NotFoundError';
       throw err;
     }
-    const [properties, lease, people, invoices, payments, serviceRequests] = await Promise.all([
+    const [properties, lease, people, invoices, payments, adjustments, serviceRequests] = await Promise.all([
       store.listProperties(),
       store.getActiveLeaseForUnit(unit.id),
       store.listPeople(),
       store.listInvoices(),
       store.listPayments(),
+      store.listLedgerAdjustments(),
       store.listServiceRequests(),
     ]);
     const property = properties.find((row) => row.id === unit.propertyId) || null;
@@ -132,6 +145,7 @@ app.http('officeUnitGet', {
         tenant,
         invoices,
         payments,
+        adjustments,
         serviceRequests,
         unitDefaults: UNIT_LEASE_DEFAULTS[unit.id] || null,
       }),
@@ -236,6 +250,28 @@ app.http('officePersonPatch', {
   }),
 });
 
+app.http('officePersonConsentPost', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'office/people/{id}/consent',
+  handler: wrap(async (request) => {
+    const caller = await permissionGate(request, PERMISSION.PEOPLE_WRITE);
+    const body = z.object({ delivery: z.enum(['email', 'link']) }).parse(await request.json());
+    const store = getStore();
+    const person = await store.getPerson(request.params.id);
+    if (!person) {
+      const err = new Error('Person not found.');
+      err.name = 'NotFoundError';
+      throw err;
+    }
+    if (body.delivery === 'email') {
+      return jsonOk(await emailConsentRequest(store, person, { createdBy: caller.email }), 201);
+    }
+    const { url, expiresAt } = await createConsentLink(store, person, { source: 'office', createdBy: caller.email });
+    return jsonOk({ url, expiresAt }, 201);
+  }),
+});
+
 app.http('officeLeasesGet', {
   methods: ['GET'],
   authLevel: 'anonymous',
@@ -261,6 +297,7 @@ app.http('officeLeasesPost', {
         startDate: z.string().min(8),
         endDate: z.string().min(8),
         rentCents: z.number().int().positive(),
+        billingStartMonth: billingStartMonthSchema.optional(),
         status: z.enum(['active', 'ended']).optional(),
         coTenantPersonIds: z.array(z.string().min(1)).max(2).optional(),
         additionalOccupants: z.array(additionalOccupantSchema).max(10).optional(),
@@ -314,6 +351,7 @@ app.http('officeLeasePatch', {
         startDate: z.string().min(8).optional(),
         endDate: z.string().min(8).optional(),
         rentCents: z.number().int().positive().optional(),
+        billingStartMonth: billingStartMonthSchema.optional(),
         status: z.enum(['active', 'ended']).optional(),
         terms: z
           .object({
@@ -330,8 +368,30 @@ app.http('officeLeasePatch', {
           .optional(),
       })
       .parse(await request.json());
-    const lease = await getStore().updateLease(request.params.id, body);
+    const store = getStore();
+    const current = await store.getLease(request.params.id);
+    if (current) await assertBillingStartCanChange(store, current, body.billingStartMonth);
+    const lease = await store.updateLease(request.params.id, body);
     return jsonOk({ lease });
+  }),
+});
+
+app.http('officeLeaseOpeningBalancePost', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'office/leases/{id}/opening-balance',
+  handler: wrap(async (request) => {
+    const caller = await permissionGate(request, PERMISSION.INVOICES_WRITE);
+    const body = z
+      .object({ amountCents: z.number().int().positive(), reason: reasonSchema })
+      .parse(await request.json());
+    const result = await createOpeningBalance(getStore(), {
+      leaseId: request.params.id,
+      amountCents: body.amountCents,
+      reason: body.reason,
+      recordedBy: caller.email,
+    });
+    return jsonOk(result, 201);
   }),
 });
 
@@ -479,6 +539,57 @@ app.http('officePaymentsPost', {
   }),
 });
 
+app.http('officePaymentReversePost', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'office/payments/{id}/reverse',
+  handler: wrap(async (request) => {
+    const caller = await permissionGate(request, PERMISSION.INVOICES_WRITE);
+    const body = z.object({ reason: reasonSchema }).parse(await request.json());
+    const result = await reverseManualPayment(getStore(), {
+      paymentId: request.params.id,
+      reason: body.reason,
+      recordedBy: caller.email,
+    });
+    return jsonOk(result, 201);
+  }),
+});
+
+app.http('officeInvoiceAdjustPost', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'office/invoices/{id}/adjust',
+  handler: wrap(async (request) => {
+    const caller = await permissionGate(request, PERMISSION.INVOICES_WRITE);
+    const body = z
+      .object({ amountCents: z.number().int().min(0), reason: reasonSchema })
+      .parse(await request.json());
+    const result = await adjustCharge(getStore(), {
+      invoiceId: request.params.id,
+      amountCents: body.amountCents,
+      reason: body.reason,
+      recordedBy: caller.email,
+    });
+    return jsonOk(result, 201);
+  }),
+});
+
+app.http('officeInvoiceWaiveLateFeePost', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'office/invoices/{id}/waive-late-fee',
+  handler: wrap(async (request) => {
+    const caller = await permissionGate(request, PERMISSION.INVOICES_WRITE);
+    const body = z.object({ reason: reasonSchema }).parse(await request.json());
+    const result = await waiveLateFee(getStore(), {
+      invoiceId: request.params.id,
+      reason: body.reason,
+      recordedBy: caller.email,
+    });
+    return jsonOk(result, 201);
+  }),
+});
+
 app.http('officeInvoicesGet', {
   methods: ['GET'],
   authLevel: 'anonymous',
@@ -525,6 +636,7 @@ app.http('officeInvoicesPost', {
         leaseId: z.string().min(1),
         periodStart: z.string().min(8),
         periodEnd: z.string().min(8),
+        amountCents: z.number().int().positive().optional(),
         notify: z.boolean().optional(),
       })
       .parse(await request.json());
@@ -535,11 +647,12 @@ app.http('officeInvoicesPost', {
       err.name = 'NotFoundError';
       throw err;
     }
+    assertBillablePeriod(lease, body.periodEnd);
     const invoice = await store.createInvoice({
       leaseId: lease.id,
       periodStart: body.periodStart,
       periodEnd: body.periodEnd,
-      amountCents: monthlyChargeCents(lease.rentCents, lease.terms?.petCount),
+      amountCents: body.amountCents ?? monthlyChargeCents(lease.rentCents, lease.terms?.petCount),
       billingSource: 'office',
     });
 

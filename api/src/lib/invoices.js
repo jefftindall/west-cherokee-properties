@@ -1,15 +1,18 @@
 import { formatMoney } from './leaseTerms.js';
 
-export const BILLING_SOURCES = ['scheduler', 'catchup', 'office', 'payment'];
+export const BILLING_SOURCES = ['scheduler', 'catchup', 'office', 'payment', 'opening'];
+/** Starting balance carried over from another system; entered once per lease. */
+export const OPENING_BALANCE_SOURCE = 'opening';
 
 export function normalizeBillingSource(value) {
   const source = String(value || '').trim().toLowerCase();
   return BILLING_SOURCES.includes(source) ? source : 'scheduler';
 }
 
-/** Catch-up invoices were posted late; automatic late fees do not apply. */
+/** No automatic late fee: catch-up charges (posted late), starting balances, and staff waivers. */
 export function invoiceLateFeeExempt(invoice) {
-  return normalizeBillingSource(invoice?.billingSource) === 'catchup';
+  const source = normalizeBillingSource(invoice?.billingSource);
+  return source === 'catchup' || source === OPENING_BALANCE_SOURCE || Boolean(invoice?.lateFeeWaived);
 }
 
 export function normalizeInvoice(input) {
@@ -22,12 +25,14 @@ export function normalizeInvoice(input) {
     err.name = 'ValidationError';
     throw err;
   }
-  if (!Number.isInteger(amountCents) || amountCents < 1) {
+  const status = input.status || 'open';
+  // A charge staff credited down to zero is settled: amount 0, status 'paid'.
+  const minimumCents = status === 'paid' ? 0 : 1;
+  if (!Number.isInteger(amountCents) || amountCents < minimumCents) {
     const err = new Error('amountCents must be a positive integer');
     err.name = 'ValidationError';
     throw err;
   }
-  const status = input.status || 'open';
   return {
     id: input.id,
     leaseId,
@@ -37,6 +42,9 @@ export function normalizeInvoice(input) {
     paidCents: status === 'paid' ? Math.max(Number(input.paidCents) || 0, amountCents) : Number(input.paidCents) || 0,
     status,
     billingSource: normalizeBillingSource(input.billingSource),
+    // null = charge created before the fee was tracked separately; see invoiceHasLateFee.
+    lateFeeCents: input.lateFeeCents == null ? null : Number(input.lateFeeCents),
+    lateFeeWaived: Boolean(input.lateFeeWaived),
     stripeInvoiceId: input.stripeInvoiceId || '',
     hostedInvoiceUrl: input.hostedInvoiceUrl || '',
     receiptUrl: input.receiptUrl || '',

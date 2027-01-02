@@ -1,7 +1,7 @@
 # Office operations portal
 
 **Audience:** Agents, implementers  
-**Last updated:** 2026-11-08  
+**Last updated:** 2027-01-01  
 **Status:** in_progress (phase 2 complete; Sent SMS dual-channel for renters + staff contact)  
 **Depends on:** phases 7–9 (leases, payments, service requests), ACS email, Sent SMS, [`lease-esign.md`](./lease-esign.md) for executed renewals, [`data-persistence.md`](../architecture/data-persistence.md)
 
@@ -86,6 +86,10 @@ Site is `output: 'static'`. Do **not** use runtime Astro `[id].astro` for SQL re
 | OP-27 | done | 2 | Prod Azure Monitor alert when `rentDailyJobs` has no App Insights trace for 48h (email `ALERT-EMAIL`) |
 | OP-28 | done | 2 | Runbook [`rent-invoice-catch-up.md`](../runbooks/rent-invoice-catch-up.md) |
 | OP-29 | done | 2 | Per-renter `auto_communications_enabled` (default off) + consent UI; auto scheduler gated by consent; one-off balance notice + create/catch-up `notify` (default false) |
+| OP-33 | done | 2 | Renter-confirmed consent per channel: emailed or copied link, portal card, `/consent` page with codes, audit in `consent_events`; public `/privacy` and `/terms` |
+| OP-34 | done | 2 | Ledger corrections: reverse hand-recorded payments, correct charges, waive late fees; `ledger_adjustments` history |
+| OP-35 | done | 2 | Stripe refunds and disputes update the balance automatically and alert staff |
+| OP-36 | done | 2 | First month billed here + one starting balance per lease, for leases moving from QuickBooks |
 
 Suggested PR sequence: OP-01–04 → OP-05–09 → OP-10–12 → OP-13–14 → OP-15–16 → OP-17–20 (+ Playwright for dashboard, digest preview, deep-link login).
 
@@ -101,7 +105,7 @@ Suggested PR sequence: OP-01–04 → OP-05–09 → OP-10–12 → OP-13–14 �
 | Staff catch-up (outage longer than lookback / missing months) | `POST /api/office/invoices/catch-up` creates missing months as `catchup` (no auto late fee). Optional `notify: true` (default false) sends one apologetic `invoice_catchup_notice` per lease |
 | Staff one-off | `POST /api/office/leases/{id}/communications/balance-notice` or create-invoice `notify: true` — does **not** require per-renter auto consent |
 
-**Consent:** `people.auto_communications_enabled` defaults off. Enable only after customer consent (office renters + unit manage UI). Daily auto emails/texts require consent **and** `RENT_COMMUNICATIONS_*`. Preview lists eligible messages with `skippedReason: no_consent` when consent is missing.
+**Consent:** `people.auto_communications_enabled` is the staff switch (default off). Renters confirm email and texts themselves at `/consent` (OP-33), which turns it on. Daily auto emails/texts require the switch, the renter's confirmed consent for that channel, **and** `RENT_COMMUNICATIONS_*`. Preview lists eligible messages with `skippedReason: no_consent` when consent is missing.
 
 **One communication event per lease per calendar day:** state-driven selection (priority: balance_overdue → grace_warning → due_reminder → invoice_notice). Dual-channel: ACS email when email is on file, Sent SMS when phone + `SENT_API_KEY` are configured. Log if either channel succeeds. No queue replay after outage. Unique constraint on `(lease_id, sent_date)`.
 
@@ -147,6 +151,8 @@ Every timer wrapped in `runMonitoredJob`. Failure or missed run opens `workflow_
 
 ## Revision notes
 
+- 2027-01-01: OP-34–36 — ledger corrections, refund/dispute handling, and starting balances. Widened `payments.stripe_event_id` to 255: the key for a real Checkout session did not fit in 64 characters, so portal payments could not be saved to Azure SQL.
+- 2027-01-01: OP-33 — renters confirm email and SMS consent themselves; the staff checkbox alone no longer counts as consent.
 - 2026-11-08: OP-30–32 — Sent (`send.dm`) SMS dual-channel with ACS email for renters; staff contact SMS to `ALERT-PHONE`; OP-18 pager provider is Sent (not ACS SMS).
 - 2026-11-07: OP-29 — per-renter `auto_communications_enabled` (default off) with consent notice; daily auto scheduler skips without consent; catch-up/create `notify` default off; unit **Email balance notice** one-off; agent rule `renter-communications.mdc`.
 - 2026-11-03: Invoice resilience — 3-day scheduler lookback (late fees still apply); staff catch-up API/UI with apologetic email and no auto late fee; prod 48h missed-run alert; runbook `rent-invoice-catch-up.md` (OP-25–28).

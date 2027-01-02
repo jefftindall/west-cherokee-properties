@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { APPLICATION_STATUSES, normalizeApplication } from './applications.js';
 import { assertUnitVacant, normalizeLease } from './leases.js';
 import { normalizeInvoice } from './invoices.js';
+import { LEDGER_CHANGED, normalizeAdjustment } from './ledgerAdjustments.js';
 import { normalizeServiceRequest } from './serviceRequests.js';
 import { ROLE } from './permissions.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
@@ -26,9 +27,13 @@ export function createMemoryStore() {
     invoices: [],
     payments: [],
     paymentCheckouts: [],
+    ledgerAdjustments: [],
     serviceRequests: [],
     tenantCommunicationState: [],
     communicationLog: [],
+    consentRequests: [],
+    consentCodes: [],
+    consentEvents: [],
   };
 
   return {
@@ -50,6 +55,11 @@ export function createMemoryStore() {
           phone: contact.phone,
           stripeCustomerId: '',
           autoCommunicationsEnabled: Boolean(autoCommunicationsEnabled),
+          emailConsentStatus: '',
+          emailConsentValue: '',
+          smsConsentStatus: '',
+          smsConsentValue: '',
+          manualCheckStatus: '',
         };
         db.people.push(person);
       } else {
@@ -143,7 +153,12 @@ export function createMemoryStore() {
     getLeasesForPerson: async (personId) => clone(db.leases.filter((l) => l.personId === personId)),
 
     async createInvoice(input) {
-      const row = normalizeInvoice({ ...input, id: input.id || `inv-${randomUUID()}`, status: input.status || 'open' });
+      const row = normalizeInvoice({
+        ...input,
+        id: input.id || `inv-${randomUUID()}`,
+        status: input.status || 'open',
+        lateFeeCents: input.lateFeeCents ?? 0,
+      });
       if (!db.leases.some((l) => l.id === row.leaseId)) throw new NotFoundError('Lease not found.');
       const dup = db.invoices.find(
         (i) => i.leaseId === row.leaseId && i.periodStart === row.periodStart && i.periodEnd === row.periodEnd,
@@ -174,6 +189,7 @@ export function createMemoryStore() {
         method: input.method || '',
         notes: input.notes || '',
         recordedBy: input.recordedBy || '',
+        reversedCents: 0,
         createdAt: input.createdAt || new Date().toISOString(),
       };
       if (payment.stripeEventId && db.payments.some((p) => p.stripeEventId === payment.stripeEventId)) {
@@ -215,6 +231,45 @@ export function createMemoryStore() {
       row.updatedAt = new Date().toISOString();
       return clone(row);
     },
+
+    getPaymentCheckoutByPaymentIntent: async (paymentIntentId) =>
+      clone(db.paymentCheckouts.find((row) => row.stripePaymentIntentId === paymentIntentId) || null),
+
+    /** One correction: history row plus the invoice/payment change it describes. See ledger.js. */
+    async recordLedgerChange({ adjustment, newInvoice, invoice, payment }) {
+      const existing =
+        adjustment.stripeKey && db.ledgerAdjustments.find((row) => row.stripeKey === adjustment.stripeKey);
+      if (existing) return { duplicate: true, adjustment: clone(existing) };
+      const invoiceRow = invoice && db.invoices.find((row) => row.id === invoice.id);
+      const paymentRow = payment && db.payments.find((row) => row.id === payment.id);
+      if (
+        (invoice &&
+          (invoiceRow?.amountCents !== invoice.expected.amountCents ||
+            invoiceRow?.paidCents !== invoice.expected.paidCents)) ||
+        (payment && paymentRow?.reversedCents !== payment.expectedReversedCents)
+      ) {
+        throw new ConflictError(LEDGER_CHANGED);
+      }
+      const created = newInvoice ? await this.createInvoice(newInvoice) : null;
+      if (invoiceRow) Object.assign(invoiceRow, invoice.patch);
+      if (paymentRow) paymentRow.reversedCents = payment.reversedCents;
+      const row = normalizeAdjustment({ ...adjustment, invoiceId: created?.id || adjustment.invoiceId });
+      db.ledgerAdjustments.push(row);
+      return {
+        duplicate: false,
+        adjustment: clone(row),
+        invoice: created || clone(invoiceRow || null),
+        payment: clone(paymentRow || null),
+      };
+    },
+    listLedgerAdjustments: async ({ leaseId, stripePaymentIntentId } = {}) =>
+      clone(
+        db.ledgerAdjustments.filter(
+          (row) =>
+            (!leaseId || row.leaseId === leaseId) &&
+            (!stripePaymentIntentId || row.stripePaymentIntentId === stripePaymentIntentId),
+        ),
+      ),
 
     async createServiceRequest(input) {
       const row = normalizeServiceRequest({
@@ -284,6 +339,56 @@ export function createMemoryStore() {
         : db.communicationLog;
       return clone(rows);
     },
+
+    async createConsentRequest({ personId, tokenHash, source, verifiedEmail = '', createdBy = '', expiresAt }) {
+      const row = { id: `consent-${randomUUID()}`, personId, tokenHash, source, verifiedEmail, createdBy, expiresAt };
+      db.consentRequests.push(row);
+      return clone(row);
+    },
+    getConsentRequestByTokenHash: async (tokenHash) =>
+      clone(db.consentRequests.find((row) => row.tokenHash === tokenHash) || null),
+    async reserveConsentCode({ requestId, channel, codeHash, sentTo, now, expiresAt, cooldownBefore, maxSends }) {
+      const next = { codeHash, sentTo, attempts: 0, lastSentAt: now, expiresAt };
+      const row = db.consentCodes.find((c) => c.requestId === requestId && c.channel === channel);
+      if (!row) {
+        db.consentCodes.push({ requestId, channel, sends: 1, ...next });
+        return true;
+      }
+      if (row.sends >= maxSends || row.lastSentAt > cooldownBefore) return false;
+      Object.assign(row, next, { sends: row.sends + 1 });
+      return true;
+    },
+    getConsentCode: async (requestId, channel) =>
+      clone(db.consentCodes.find((c) => c.requestId === requestId && c.channel === channel) || null),
+    async releaseConsentCode(requestId, channel) {
+      const row = db.consentCodes.find((c) => c.requestId === requestId && c.channel === channel);
+      if (row) Object.assign(row, { lastSentAt: new Date(0), expiresAt: new Date(0) });
+    },
+    async takeConsentCodeAttempt({ requestId, channel, now, maxAttempts }) {
+      const row = db.consentCodes.find((c) => c.requestId === requestId && c.channel === channel);
+      if (!row || row.attempts >= maxAttempts || row.expiresAt <= now) return null;
+      row.attempts += 1;
+      return clone(row);
+    },
+    async recordConsentDecisions({ personId, requestId, decisions, wordingVersion, now }) {
+      const person = db.people.find((p) => p.id === personId);
+      if (!person) throw new NotFoundError('Person not found.');
+      for (const row of decisions) {
+        if (row.channel !== 'manual') {
+          person[`${row.channel}ConsentStatus`] = row.decision;
+          person[`${row.channel}ConsentValue`] = row.contactValue;
+        }
+        db.consentEvents.push({ personId, requestId, wordingVersion, createdAt: now, ...row });
+      }
+      person.manualCheckStatus = decisions.find((row) => row.channel === 'manual')?.decision || '';
+      person.autoCommunicationsEnabled = [person.emailConsentStatus, person.smsConsentStatus].some((s) =>
+        s.startsWith('granted'),
+      );
+      db.consentCodes = db.consentCodes.filter((c) => c.requestId !== requestId);
+      return clone(person);
+    },
+    /** Tests only: the SQL table is read by hand when an audit is needed. */
+    listConsentEvents: async (personId) => clone(db.consentEvents.filter((row) => row.personId === personId)),
 
     listOfficeUsers: async () => clone(db.officeUsers),
     async upsertOfficeUser(input) {
