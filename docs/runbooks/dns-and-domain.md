@@ -49,7 +49,7 @@ Staging `robots.txt` must `Disallow: /`. Production must allow `/` and list `htt
 Bootstrap creates one email service for both environments (`infra/bootstrap/shared_acs.tf`), sending as `DoNotReply@westcherokee.com`. Azure links the domain only after its DNS records verify, so the first setup takes two applies:
 
 1. `terraform apply -var email_domain_verified=false`, then read the records with `terraform output email_domain_verification_records`.
-2. Add the domain TXT, DKIM and DKIM2 records at Namecheap. Keep **one** SPF record: add `include:spf.protection.outlook.com` to the existing forwarding record instead of creating a second one. Two SPF records make SPF fail.
+2. Add the domain TXT, DKIM and DKIM2 records at Namecheap. Keep **one** SPF record: add `include:spf.protection.outlook.com` to the existing forwarding record instead of creating a second one. Two SPF records make SPF fail. The record must end in `-all`; Azure rejects `~all` with `DnsRecordsNotMatched`.
 3. Start verification for `Domain`, `SPF`, `DKIM` and `DKIM2`, and wait until each shows `Verified`:
 
    ```bash
