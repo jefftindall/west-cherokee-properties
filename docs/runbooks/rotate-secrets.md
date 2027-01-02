@@ -70,8 +70,8 @@ Terraform `lifecycle.ignore_changes = [value]` on these secrets: vault updates s
 | `TURNSTILE-SECRET-KEY` | Cloudflare Turnstile → Secret key | `--file` into `kv-wcp-shared` |
 | `ALERT-EMAIL` | Budget / monitor inbox | `--file` into `kv-wcp-shared` |
 | `ALERT-PHONE` | Staff SMS pager / SMS preview sink (E.164 or US 10-digit) | `--file` into `kv-wcp-shared` |
-| `ACS-CONNECTION-STRING` | Azure Communication Services | `--file` into `kv-wcp-shared` |
-| `ACS-EMAIL-SENDER` | ACS MailFrom address | `--file` into `kv-wcp-shared` |
+| `ACS-CONNECTION-STRING` | `acs-wcp-shared` primary key | Bootstrap Terraform writes it; after rotating the key in Azure, re-apply bootstrap |
+| `ACS-EMAIL-SENDER` | `DoNotReply@westcherokee.com` | Bootstrap Terraform writes it; do not set by hand |
 | `SENT-API-KEY` | Sent (send.dm) API key for SMS | `--file` into `kv-wcp-shared` |
 | `ALLOWED-USER-IDS` | Workforce Entra object IDs (comma-separated) | `--file` into `kv-wcp-shared` |
 | `EXTERNAL-ID-CLIENT-ID` | External ID app registration | `--file` into `kv-wcp-shared` |

@@ -38,6 +38,8 @@ terraform apply tfplan
 
 Replace `REPLACE_ME` secrets in `kv-wcp-shared` with the `az keyvault secret set` commands in [rotate-secrets.md](runbooks/rotate-secrets.md) (public contact and Turnstile site key are filled in there; never print other values).
 
+Bootstrap also creates the shared email service. Its first setup needs DNS records and a second apply: see [dns-and-domain.md](runbooks/dns-and-domain.md#email-sending-domain).
+
 Then register the `wcp-terraform` GitHub App so CI can mint an installation token (apply bootstrap first so the vault placeholders exist):
 
 ```bash
