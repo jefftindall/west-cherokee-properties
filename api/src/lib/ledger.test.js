@@ -11,7 +11,7 @@ import {
 import { recordLeasePeriodPayment, recordManualPayment } from './payments.js';
 import { runRentInvoiceScheduler, runRentLateFeeScheduler } from './rentBilling.js';
 import { lateFeeNotice } from './rentPayments.js';
-import { alertStaffOfPaymentChange } from './staffAlerts.js';
+import { alertStaffOfPaymentChange, buildPaymentAlert } from './staffAlerts.js';
 import { createSqlStore } from './sqlStore.js';
 import { createMemoryStore } from './store.js';
 import { applyStripeLedgerEvent } from './stripeWebhook.js';
@@ -339,4 +339,12 @@ test('staff alert goes out by email and text, and a failed alert never throws', 
   });
   assert.deepEqual([failed.sent, failed.errors.length], [false, 2]);
   assert.equal((await alertStaffOfPaymentChange(store, { kind: 'duplicate' })).sent, false);
+});
+
+test('a dispute that opens already lost does not ask staff to respond', () => {
+  const alert = (outcome) =>
+    buildPaymentAlert({ result: { kind: 'dispute_opened', amountCents: RENT, outcome }, siteUrl: 'https://example.com' });
+  assert.match(alert('needs_response').plainText, /response deadline/);
+  assert.doesNotMatch(alert('lost').plainText, /deadline/);
+  assert.match(alert('lost').plainText, /cannot be contested/);
 });
