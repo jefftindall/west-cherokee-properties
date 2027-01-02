@@ -57,6 +57,32 @@ export async function waitForRequestOk(
   throw new Error(`Timed out waiting for ${path} (last: ${lastError || lastStatus})`);
 }
 
+/**
+ * Wait until the deployed API answers from our own code. A bad signature is rejected before any data
+ * is read, and only the webhook handler returns this body, so a host error page cannot pass.
+ */
+export async function expectApiRuns(request: APIRequestContext) {
+  const deadline = Date.now() + PROPAGATION_DEADLINE_MS;
+  let lastDetail = '';
+  while (Date.now() < deadline) {
+    try {
+      // Default hosts redirect to the custom domain, which would turn a POST into a GET.
+      const home = await request.get('/');
+      const response = await request.post(new URL('/api/stripeWebhook', home.url()).href, {
+        headers: { 'stripe-signature': 'smoke-test' },
+        data: '{}',
+      });
+      const body = await response.text();
+      if (body.includes('Webhook rejected')) return;
+      lastDetail = `HTTP ${response.status()}`;
+    } catch (err) {
+      lastDetail = err instanceof Error ? err.message : String(err);
+    }
+    await new Promise((resolve) => setTimeout(resolve, PROPAGATION_POLL_MS));
+  }
+  throw new Error(`Timed out waiting for the API to answer (last: ${lastDetail})`);
+}
+
 const LOGIN_LOCATION = /\/(\.auth\/login|login)/i;
 
 function pathnameKey(urlOrPath: string, base: string): string {
