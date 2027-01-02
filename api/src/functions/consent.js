@@ -44,6 +44,6 @@ consentRoute(
 consentRoute(
   'consentSubmit',
   'consent/submit',
-  z.object({ token, email: z.boolean(), sms: z.boolean(), emailCode: code, smsCode: code }),
+  z.object({ token, email: z.boolean(), sms: z.boolean(), manualCheck: z.boolean().optional(), emailCode: code, smsCode: code }),
   (store, body) => submitConsent(store, body.token, body),
 );

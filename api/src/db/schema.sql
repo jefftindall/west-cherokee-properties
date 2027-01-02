@@ -60,6 +60,8 @@ END;
 
 -- Per-channel consent the renter confirmed themselves. Status: NULL (never asked), granted, granted_preview
 -- (confirmed while messages were redirected to staff; never valid for live sends), or declined.
+-- manual_check_status: accepted (or accepted_preview) when a renter who chose no messages agreed to check their
+-- balance and pay on time without notices; NULL otherwise.
 -- *_consent_value is the address that was confirmed; consent lapses when the contact on file changes.
 IF COL_LENGTH('dbo.people', 'email_consent_status') IS NULL
 BEGIN
@@ -67,7 +69,8 @@ BEGIN
     email_consent_status NVARCHAR(20) NULL,
     email_consent_value NVARCHAR(320) NULL,
     sms_consent_status NVARCHAR(20) NULL,
-    sms_consent_value NVARCHAR(32) NULL;
+    sms_consent_value NVARCHAR(32) NULL,
+    manual_check_status NVARCHAR(20) NULL;
 END;
 
 IF OBJECT_ID('dbo.consent_requests', 'U') IS NULL

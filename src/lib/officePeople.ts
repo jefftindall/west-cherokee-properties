@@ -9,6 +9,7 @@ export type OfficePerson = {
   emailConsentValue?: string;
   smsConsentStatus?: string;
   smsConsentValue?: string;
+  manualCheckStatus?: string;
 };
 
 /** What the renter answered for a channel, in words for staff. */

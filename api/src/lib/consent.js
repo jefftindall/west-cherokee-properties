@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { sendTenantEmail } from './acsNotify.js';
-import { CONSENT_WORDING_VERSION, consentWording } from './consentWording.js';
+import { CONSENT_WORDING_VERSION, consentWording, MANUAL_CHECK_WORDING } from './consentWording.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { formatPhoneDisplay, toE164 } from './people.js';
 import { sentConfigured, sendTenantSms } from './sentNotify.js';
@@ -101,7 +101,7 @@ export async function emailConsentRequest(
           : '. Please tell us whether we may email them to you:\n\n') +
         `${url}\n\n` +
         `It takes about a minute. The link is only for you and works for ${CONSENT_LINK_DAYS} days. ` +
-        'Saying no is fine and does not affect your lease.\n\n— West Cherokee Properties',
+        'If you prefer no messages, we will ask you to agree to check your balance and pay on time without them.\n\n— West Cherokee Properties',
       preview,
       env,
     });
@@ -142,7 +142,13 @@ export async function viewConsent(store, token, { env = process.env, now = new D
       needsCode: needsCode(request, person, channel, env),
     };
   }
-  return { name: person.displayName, channels };
+  return {
+    channels,
+    manualCheck: {
+      wording: MANUAL_CHECK_WORDING,
+      accepted: person.manualCheckStatus === 'accepted' || (person.manualCheckStatus === 'accepted_preview' && rentCommunicationsPreview(env)),
+    },
+  };
 }
 
 export async function sendConsentCode(
@@ -211,7 +217,7 @@ async function checkCode(store, request, channel, to, code, now) {
   if (!match || row.sentTo !== to) throw new ValidationError(`That ${label} code does not match. Please try again.`);
 }
 
-/** Nothing is saved unless every channel the renter agreed to is confirmed. */
+/** Nothing is saved unless each agreed channel is confirmed, or a renter who wants none accepts the manual check. */
 export async function submitConsent(store, token, answers, { env = process.env, now = new Date() } = {}) {
   const { request, person } = await openRequest(store, token, now);
   const preview = rentCommunicationsPreview(env);
@@ -241,6 +247,18 @@ export async function submitConsent(store, token, answers, { env = process.env, 
     });
   }
   if (!decisions.length) throw new ValidationError('We have no contact on file for you. Please call the office.');
+  if (!decisions.some((row) => row.decision.startsWith('granted'))) {
+    if (!answers.manualCheck) {
+      throw new ValidationError('Choose emails or texts, or agree to check your balance and pay on time without them.');
+    }
+    decisions.push({
+      channel: 'manual',
+      decision: preview ? 'accepted_preview' : 'accepted',
+      contactValue: '',
+      verifiedBy: 'none',
+      wording: MANUAL_CHECK_WORDING,
+    });
+  }
   await store.recordConsentDecisions({
     personId: person.id,
     requestId: request.id,

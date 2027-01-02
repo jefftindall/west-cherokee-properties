@@ -1,6 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import { consentWording } from '../../api/src/lib/consentWording.js';
+import { consentWording, MANUAL_CHECK_WORDING } from '../../api/src/lib/consentWording.js';
 import { site } from '../lib/site';
 ---
 
@@ -20,6 +20,7 @@ import { site } from '../lib/site';
       <h2 class="font-display text-2xl text-pine">What residents agree to</h2>
       <p class="rounded-lg border border-line bg-panel p-4 text-sm"><strong>Text me.</strong> {consentWording('sms', 'the phone number on file')}</p>
       <p class="rounded-lg border border-line bg-panel p-4 text-sm"><strong>Email me.</strong> {consentWording('email', 'the email address on file')}</p>
+      <p class="rounded-lg border border-line bg-panel p-4 text-sm"><strong>Residents who choose no messages agree to this instead.</strong> {MANUAL_CHECK_WORDING}</p>
       <p class="text-sm text-muted">
         <a class="text-grove underline" href="/privacy">Privacy policy</a> ·
         <a class="text-grove underline" href="/terms">Terms and text message program</a>
@@ -28,7 +29,7 @@ import { site } from '../lib/site';
 
     <form id="consent-form" class="mt-4 hidden space-y-4" novalidate>
       <p class="text-muted">
-        Hi <span id="consent-name"></span>. Check the messages you want. You can choose both, one, or neither.
+        Check the messages you want. You can choose emails, texts, or both.
       </p>
       {
         [
@@ -52,6 +53,13 @@ import { site } from '../lib/site';
           </fieldset>
         ))
       }
+      <fieldset id="manual-box" class="hidden rounded-lg border border-line bg-panel p-4" tabindex="-1">
+        <label class="mb-0" for="manual-agree">
+          <input id="manual-agree" type="checkbox" class="mt-1 shrink-0" style="width:1.25rem;height:1.25rem;margin-right:0.6rem;vertical-align:middle" aria-describedby="manual-wording" />
+          <span class="text-base text-pine">No messages. I will check and pay on my own</span>
+        </label>
+        <p id="manual-wording" class="mt-2 text-sm text-muted"></p>
+      </fieldset>
       <button id="consent-submit" class="btn-primary" type="submit">Save my choices</button>
       <p class="text-sm text-muted">
         Is your email or phone number wrong? Call <a class="text-grove underline" href={`tel:${site.phoneTel}`}>{site.phoneLabel}</a>
@@ -89,7 +97,10 @@ import { site } from '../lib/site';
       consented: boolean;
       needsCode: boolean;
     };
-    type View = { name: string; channels: Record<Channel, ChannelView> };
+    type View = {
+      channels: Record<Channel, ChannelView>;
+      manualCheck: { wording: string; accepted: boolean };
+    };
 
     const channels: Channel[] = ['email', 'sms'];
     const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -100,6 +111,7 @@ import { site } from '../lib/site';
     const submit = byId<HTMLButtonElement>('consent-submit');
     const agree = (channel: Channel) => byId<HTMLInputElement>(`${channel}-agree`);
     const codeInput = (channel: Channel) => byId<HTMLInputElement>(`${channel}-code`);
+    const manualAgree = byId<HTMLInputElement>('manual-agree');
     const token = location.hash.slice(1);
     let view: View | null = null;
 
@@ -128,7 +140,9 @@ import { site } from '../lib/site';
 
     function render(next: View) {
       view = next;
-      byId('consent-name').textContent = next.name;
+      byId('manual-wording').textContent = next.manualCheck.wording;
+      manualAgree.checked = next.manualCheck.accepted;
+      byId('manual-box').classList.toggle('hidden', !next.manualCheck.accepted);
       for (const channel of channels) {
         const row = next.channels[channel];
         byId(`${channel}-contact`).textContent = row.contact ? `at ${row.contact}` : '';
@@ -165,13 +179,25 @@ import { site } from '../lib/site';
     }
 
     for (const channel of channels) {
-      agree(channel).addEventListener('change', () => syncCodeArea(channel));
+      agree(channel).addEventListener('change', () => {
+        syncCodeArea(channel);
+        if (agree(channel).checked) {
+          manualAgree.checked = false;
+          byId('manual-box').classList.add('hidden');
+        }
+      });
       byId(`${channel}-send`).addEventListener('click', () => sendCode(channel));
     }
 
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       clearErrorBanner(errors);
+      if (!channels.some((channel) => agree(channel).checked) && !manualAgree.checked) {
+        byId('manual-box').classList.remove('hidden');
+        showFailure(new Error('Choose emails or texts. If you want neither, check the last box to agree to its terms.'));
+        manualAgree.focus();
+        return;
+      }
       for (const channel of channels) {
         if (agree(channel).checked && view?.channels[channel].needsCode && !codeInput(channel).value.trim()) {
           showFailure(
@@ -191,6 +217,7 @@ import { site } from '../lib/site';
           {
             email: agree('email').checked,
             sms: agree('sms').checked,
+            manualCheck: manualAgree.checked,
             emailCode: codeInput('email').value,
             smsCode: codeInput('sms').value,
           },
@@ -209,6 +236,11 @@ import { site } from '../lib/site';
             return item;
           }),
         );
+        if (saved.manualCheck.accepted) {
+          const item = document.createElement('li');
+          item.textContent = 'You agreed to check your balance every month and pay on time without notices.';
+          list.append(item);
+        }
         form.classList.add('hidden');
         done.classList.remove('hidden');
         done.focus();
