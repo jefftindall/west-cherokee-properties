@@ -18,8 +18,12 @@ const DETAILS = {
   dispute_opened: 'Check the response deadline in Stripe. The balance changes only if Stripe takes the money back.',
   dispute_withdrawn: 'The payment was reversed here and the rent it covered is owed again.',
   dispute_reinstated: 'The payment was put back on this account.',
-  dispute_closed: 'No action is needed here. The balance already reflects any money Stripe moved.',
+  dispute_closed: 'No action is needed here. The balance follows any money Stripe moves, and each move sends its own alert.',
 };
+
+/** A reversed bank payment arrives as a dispute that is already lost, so there is no deadline to respond to. */
+const OPENED_LOST =
+  'The bank reversed this payment and it cannot be contested. You will get another alert when Stripe takes the money back and the rent is owed again.';
 
 export function buildPaymentAlert({ result, unit, person, siteUrl }) {
   const headline = HEADLINES[result.kind];
@@ -30,10 +34,11 @@ export function buildPaymentAlert({ result, unit, person, siteUrl }) {
   const unmatched = result.unmatchedCents
     ? `${formatMoney(result.unmatchedCents)} could not be matched to a payment here. Review this account by hand.`
     : '';
+  const detail = result.kind === 'dispute_opened' && result.outcome === 'lost' ? OPENED_LOST : DETAILS[result.kind];
   const link = unit ? `${siteUrl}/office/unit?unitId=${encodeURIComponent(unit.id)}` : `${siteUrl}/office`;
   return {
     subject: `${headline}: ${amount}`,
-    plainText: [headline, `Amount: ${amount}`, person ? `Renter: ${person.displayName}` : '', where, outcome, DETAILS[result.kind], unmatched, link]
+    plainText: [headline, `Amount: ${amount}`, person ? `Renter: ${person.displayName}` : '', where, outcome, detail, unmatched, link]
       .filter(Boolean)
       .join('\n'),
     sms: smsTemplate('staff_payment_alert', {
