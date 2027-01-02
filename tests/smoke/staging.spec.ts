@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   expectAnonymousAuthRedirect,
+  expectApiRuns,
   expectsStagingNoIndex,
   isStaticWebAppHost,
   PROPAGATION_DEADLINE_MS,
@@ -56,6 +57,12 @@ test.describe('public smoke', () => {
       expect(body).toContain('Disallow: /portal');
     }
     await waitForRequestOk(request, '/sitemap-index.xml');
+  });
+
+  test('API answers on SWA', async ({ request }) => {
+    test.skip(!isStaticWebAppHost(), 'The API only runs on Static Web Apps');
+    test.setTimeout(PROPAGATION_DEADLINE_MS + 30_000);
+    await expectApiRuns(request);
   });
 
   test('anonymous office and portal redirect on SWA', async ({ request }) => {
