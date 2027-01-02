@@ -10,7 +10,7 @@ export function consentWording(channel, contact) {
   if (channel === 'sms') {
     return (
       `I agree to receive automated text messages from West Cherokee Properties at ${contact}: ${topics} ` +
-      'Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. ' +
+      'Up to 12 messages a month. Message and data rates may apply. Reply STOP to opt out or HELP for help. ' +
       'Consent is not a condition of renting.'
     );
   }
