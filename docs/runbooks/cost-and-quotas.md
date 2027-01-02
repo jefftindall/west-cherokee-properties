@@ -17,6 +17,7 @@ Expected retail (order-of-magnitude, two environments):
 | Storage (Functions) × 2 | `stwcpjobsstaging`, `stwcpjobsprod`; Standard LRS, deployment package + timer locks | <1 |
 | Azure SQL wake from rent jobs | Prod daily run keeps `sql-wcp-prod` awake one auto-pause window (~1.1 h/day at 0.5 vCore) when nobody else is using it. Staging adds cost only when run on demand | ~8–10 |
 | Budget buffer | — | — |
+| Azure Communication Services email | `acs-wcp-shared` + `email-wcp-shared`, shared by both environments; billed per email. Low volume (rent notices + contact form) | ~0 |
 | Sent SMS (send.dm) | External SaaS; billed by Sent usage, not Azure. Low volume (rent notices + staff contact) | outside Azure budget |
 
 Expected total ~42–56 Azure. **Subscription budget** (bootstrap): **$70/mo** = ceil(expected × 1.25) with 80% Actual alert to `ALERT-EMAIL`.
