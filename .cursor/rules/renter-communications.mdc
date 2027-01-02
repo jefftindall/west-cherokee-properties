@@ -24,6 +24,7 @@ Tenant SMS uses Sent (`sentNotify.js`) dual-channel with ACS email. Same consent
 - Check `channelConsented(person, channel)` before any automatic email or text. The staff switch alone is never consent; staff can only turn messages off.
 - Consent belongs to the exact email or phone that was confirmed. It lapses when that contact changes. Answers given in preview mode never count for live sends.
 - A renter who declined texts gets no texts, including one-off staff notices.
+- The wording promises up to 12 texts a month (the schedule sends at most 9, plus one-off notices). Before adding message types or frequency, check that limit.
 - When the wording in `consentWording.js` changes, bump `CONSENT_WORDING_VERSION`.
 - Never add silent, scheduled, or bulk tenant email/SMS paths that bypass consent.
 - One-off tenant messages are allowed only via **explicit staff actions** (dedicated button or a default-off `notify` checkbox the office manager opts into).
