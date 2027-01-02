@@ -20,7 +20,7 @@
     "test:api-stripe": "node --test api/src/lib/stripeWebhook.test.js",
     "test:api-rent": "node --test api/src/lib/rentBilling.test.js api/src/lib/rentCommunications.test.js api/src/lib/rentDailyJobs.test.js api/src/lib/rentPayments.test.js api/src/lib/payments.test.js",
     "package:rent-jobs": "node scripts/package-rent-jobs.mjs",
-    "test:api-contact": "node --test api/src/lib/httpErrors.test.js",
+    "test:api-contact": "node --test api/src/lib/httpErrors.test.js api/src/lib/sentNotify.test.js",
     "test:api-fetch": "node --experimental-strip-types --test src/lib/apiFetch.test.ts",
     "test:staging-noindex": "node --test scripts/apply-staging-noindex.test.mjs",
     "test:smoke": "playwright test --config=playwright.smoke.config.ts",

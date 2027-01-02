@@ -5,6 +5,7 @@ globs:
   - api/src/lib/invoiceCatchUp.js
   - api/src/lib/acsNotify.js
   - api/src/lib/sentNotify.js
+  - api/src/lib/smsTemplates.js
   - api/src/functions/office.js
   - api/src/jobs/**
   - src/pages/office/**

@@ -4,6 +4,7 @@ import { CONSENT_WORDING_VERSION, consentWording } from './consentWording.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { formatPhoneDisplay, toE164 } from './people.js';
 import { sentConfigured, sendTenantSms } from './sentNotify.js';
+import { smsTemplate } from './smsTemplates.js';
 import { rentCommunicationsPreview } from './stripeWebhook.js';
 
 export const CONSENT_LINK_DAYS = 14;
@@ -179,7 +180,7 @@ export async function sendConsentCode(
     if (channel === 'sms') {
       // Preview only: copy the code to the staff inbox first, because a test text may be sandboxed or blocked.
       if (preview) await sendEmail({ ...email, to: `text to ${to}` });
-      await sendSms({ to, text, preview, env });
+      await sendSms({ to, ...smsTemplate('consent_code', { code }), preview, env });
     } else {
       await sendEmail(email);
     }

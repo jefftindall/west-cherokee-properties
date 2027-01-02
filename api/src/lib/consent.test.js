@@ -36,7 +36,7 @@ async function getCode(store, token, channel, at = now, testEnv = env) {
   await sendConsentCode(store, token, channel, {
     env: testEnv,
     now: at,
-    sendSms: async (m) => { text = m.text; },
+    sendSms: async (m) => { text = m.parameters.code; },
     sendEmail: async (m) => { text = m.plainText; },
   });
   return text.match(/\d{6}/)[0];

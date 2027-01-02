@@ -4,6 +4,7 @@ import { newCorrelationId } from '../lib/auth.js';
 import { failureResponse, jsonOk } from '../lib/httpErrors.js';
 import { sendInquiryEmail } from '../lib/acsNotify.js';
 import { alertPhoneE164, sendStaffSms, sentConfigured } from '../lib/sentNotify.js';
+import { smsTemplate } from '../lib/smsTemplates.js';
 import { verifyTurnstile } from '../lib/turnstile.js';
 
 const inquirySchema = z.object({
@@ -41,9 +42,7 @@ app.http('contactInquiry', {
       await sendInquiryEmail({ ...parsed.data, correlationId });
       if (sentConfigured() && alertPhoneE164()) {
         try {
-          await sendStaffSms({
-            text: `WCP contact from ${parsed.data.name} (${parsed.data.email}). Check staff inbox. Ref ${correlationId}`,
-          });
+          await sendStaffSms(smsTemplate('staff_inquiry', { name: parsed.data.name, reference: correlationId }));
         } catch {
           // Email already delivered; staff SMS is best-effort.
         }

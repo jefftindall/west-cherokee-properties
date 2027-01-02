@@ -10,6 +10,7 @@ import {
 } from './rentBilling.js';
 import { MIN_PARTIAL_PAYMENT_CENTS } from './rentPayments.js';
 import { sentConfigured, sendTenantSms } from './sentNotify.js';
+import { smsTemplate } from './smsTemplates.js';
 import {
   expectedMonthlyChargeCents,
   GRACE_DAYS,
@@ -123,33 +124,17 @@ export function buildCommunicationMessage({
   };
 }
 
-/** Short SMS twin of buildCommunicationMessage (dual-channel). */
-export function buildCommunicationSms({
-  messageType,
-  person,
-  period,
-  amountCents,
-  payUrl = portalPayUrl(),
-  catchupMonths = [],
-}) {
-  const tenant = person?.displayName || 'Tenant';
-  const month = period ? monthLabel(period.periodStart) : 'this month';
-  const amount = formatMoney(amountCents);
-  const monthsList =
-    (catchupMonths || []).length > 0
-      ? catchupMonths.map((iso) => monthLabel(iso)).join(', ')
-      : month;
-
-  const lines = {
-    balance_overdue: `WCP: ${tenant}, rent for ${month} is past due. Balance ${amount}. Pay: ${payUrl}`,
-    grace_warning: `WCP: ${tenant}, rent for ${month} is in grace. Balance ${amount}. Pay in full by the 4th to avoid a ${formatMoney(LATE_FEE_CENTS)} late fee. ${payUrl}`,
-    due_reminder: `WCP: ${tenant}, rent for ${month} is due today. Balance ${amount}. ${payUrl}`,
-    invoice_notice: `WCP: ${tenant}, ${month} rent charge posted. Balance due on the 1st: ${amount}. ${payUrl}`,
-    invoice_catchup_notice: `WCP: ${tenant}, catch-up rent posted (${monthsList}). No late fee on these. Balance ${amount}. ${payUrl}`,
-    balance_notice: `WCP: ${tenant}, rent balance statement: ${amount}. ${payUrl}`,
-  };
-
-  return lines[messageType] || lines.due_reminder;
+/** Approved Sent template and values: the short SMS twin of buildCommunicationMessage (dual-channel). */
+export function buildCommunicationSms({ messageType, person, period, amountCents, catchupMonths = [] }) {
+  const month = period?.periodStart ? monthLabel(period.periodStart) : 'this month';
+  return smsTemplate(messageType, {
+    name: person?.displayName || 'Tenant',
+    month,
+    months: catchupMonths.length ? catchupMonths.map((iso) => monthLabel(iso)).join(', ') : month,
+    balance: formatMoney(amountCents),
+    deadline: `${month.split(' ')[0]} ${1 + GRACE_DAYS}`,
+    late_fee: formatMoney(LATE_FEE_CENTS),
+  });
 }
 
 function personPhoneE164(person) {
@@ -168,7 +153,7 @@ function channelPlan(person, env = process.env) {
 async function deliverDualChannels({
   person,
   content,
-  smsText,
+  smsMessage,
   preview,
   env,
 }) {
@@ -202,7 +187,7 @@ async function deliverDualChannels({
     try {
       const sms = await sendTenantSms({
         to: plan.phone,
-        text: smsText,
+        ...smsMessage,
         preview,
         env,
       });
@@ -383,19 +368,18 @@ export async function sendOneOffTenantCommunication(
     payUrl: portalPayUrl(env),
     catchupMonths,
   });
-  const smsText = buildCommunicationSms({
+  const smsMessage = buildCommunicationSms({
     messageType,
     person,
     period: { periodStart },
     amountCents,
-    payUrl: portalPayUrl(env),
     catchupMonths,
   });
 
   const delivery = await deliverDualChannels({
     person,
     content,
-    smsText,
+    smsMessage,
     preview,
     env,
   });
@@ -529,12 +513,11 @@ export async function runRentCommunicationScheduler(store, env = process.env, no
         amountCents: row.amountCents,
         payUrl: portalPayUrl(env),
       });
-      const smsText = buildCommunicationSms({
+      const smsMessage = buildCommunicationSms({
         messageType: row.messageType,
         person,
         period: { periodStart: row.periodStart },
         amountCents: row.amountCents,
-        payUrl: portalPayUrl(env),
       });
 
       let delivery = {
@@ -549,7 +532,7 @@ export async function runRentCommunicationScheduler(store, env = process.env, no
         delivery = await deliverDualChannels({
           person,
           content,
-          smsText,
+          smsMessage,
           preview,
           env,
         });

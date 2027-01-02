@@ -4,11 +4,13 @@ import { createMemoryStore } from './store.js';
 import {
   buildCommunicationMessage,
   buildCommunicationSms,
+  MESSAGE_TYPES,
   previewCommunications,
   runRentCommunicationScheduler,
   selectCommunicationForLease,
   sendLeaseBalanceNotice,
 } from './rentCommunications.js';
+import { SMS_TEMPLATES } from './smsTemplates.js';
 import { parseInvoiceIdsFromMetadata, rentCommunicationsEnabled } from './stripeWebhook.js';
 
 async function grant(store, personId, pairs) {
@@ -213,17 +215,29 @@ test('sendLeaseBalanceNotice rejects when tenant has no reachable channel', asyn
   );
 });
 
-test('buildCommunicationSms includes balance and portal link', () => {
-  const text = buildCommunicationSms({
-    messageType: 'balance_notice',
+test('buildCommunicationSms fills an approved template for every message type', () => {
+  for (const messageType of MESSAGE_TYPES) {
+    const sms = buildCommunicationSms({
+      messageType,
+      person: { displayName: 'Jordan' },
+      period: { periodStart: '2026-08-01' },
+      amountCents: 145000,
+    });
+    assert.equal(sms.template, SMS_TEMPLATES[messageType].slug);
+    assert.equal(sms.parameters.name, 'Jordan');
+    assert.equal(sms.parameters.balance, '$1,450.00');
+  }
+});
+
+test('grace warning text names the last day to pay', () => {
+  const sms = buildCommunicationSms({
+    messageType: 'grace_warning',
     person: { displayName: 'Jordan' },
     period: { periodStart: '2026-08-01' },
     amountCents: 145000,
-    payUrl: 'https://westcherokee.example/portal/invoices',
   });
-  assert.match(text, /Jordan/);
-  assert.match(text, /\$1,450\.00/);
-  assert.match(text, /https:\/\/westcherokee\.example\/portal\/invoices/);
+  assert.equal(sms.parameters.deadline, 'August 4');
+  assert.equal(sms.parameters.late_fee, '$50.00');
 });
 
 test('previewCommunications includes phone and smsEligible', async () => {
