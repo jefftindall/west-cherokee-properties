@@ -1,5 +1,6 @@
 import { formatMoney, monthlyChargeCents } from './leaseTerms.js';
 import { applyPaymentToInvoice, invoiceRemainingCents } from './invoices.js';
+import { assertBillablePeriod } from './leases.js';
 import { monthPeriodForOffset } from './unitHealth.js';
 
 export const MANUAL_PAYMENT_METHODS = ['cash', 'check', 'zelle', 'ach', 'other'];
@@ -98,6 +99,8 @@ export async function recordLeasePeriodPayment(store, {
     err.name = 'ValidationError';
     throw err;
   }
+
+  assertBillablePeriod(lease, periodEnd);
 
   const invoice = await ensureInvoiceForLeasePeriod(store, lease, periodStart, periodEnd, {
     billingSource: 'payment',

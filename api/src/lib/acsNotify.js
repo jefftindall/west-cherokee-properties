@@ -35,6 +35,11 @@ export async function sendInquiryEmail({ name, email, message, correlationId, cl
   }
 }
 
+/** Staff-only notice (refunds, disputes). Never goes to a renter. */
+export async function sendStaffEmail({ subject, plainText, env = process.env }) {
+  return sendTenantEmail({ to: env.CONTACT_NOTIFY_EMAIL, subject, plainText, env });
+}
+
 /** Tenant rent communications — routes to staff inbox when preview mode is on. */
 export async function sendTenantEmail({ to, subject, plainText, preview = false, env = process.env }) {
   if (!acsConfigured(env)) {
