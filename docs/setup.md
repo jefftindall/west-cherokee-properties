@@ -38,6 +38,8 @@ terraform apply tfplan
 
 Replace `REPLACE_ME` secrets in `kv-wcp-shared` with the `az keyvault secret set` commands in [rotate-secrets.md](runbooks/rotate-secrets.md) (public contact and Turnstile site key are filled in there; never print other values).
 
+Bootstrap also creates the shared email service. Its first setup needs DNS records and a second apply: see [dns-and-domain.md](runbooks/dns-and-domain.md#email-sending-domain).
+
 Then register the `wcp-terraform` GitHub App so CI can mint an installation token (apply bootstrap first so the vault placeholders exist):
 
 ```bash
@@ -62,7 +64,7 @@ node scripts/register-wcp-github-app.mjs --app-id <id> --pem-file /path/to/app.p
 
 Change `infra/environments/*` on a branch. CI plans both stacks. Merge to `main` so `CD: main` applies Terraform (staging before staging deploy; prod after staging verify). Do not apply these stacks from a laptop unless a human explicitly asks.
 
-Env Terraform writes Easy Auth `AAD_CLIENT_ID` / `AAD_CLIENT_SECRET` onto the SWA from the Entra app. After apply, replace `ALLOWED-USER-IDS` in `kv-wcp-shared` with workforce Entra object IDs (still `REPLACE_ME` until you do) and re-apply so the first staff login can bootstrap a Super Administrator. Copy `STRIPE-WEBHOOK-SECRET` from the env Key Vault into SWA app setting `STRIPE_WEBHOOK_SECRET` so webhooks verify. Create the Stripe webhook endpoint in the Dashboard (test for staging, live for prod) pointing at `https://<swa-host>/api/stripeWebhook` with events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, and `charge.refunded` (plus `invoice.paid` only while legacy Stripe Invoices are still open). Rent charges and balances live in Azure SQL; Stripe only processes the portal payments. Staging has `RENT_PAYMENTS_ENABLED=true`; prod stays false until go-live.
+Env Terraform writes Easy Auth `AAD_CLIENT_ID` / `AAD_CLIENT_SECRET` onto the SWA from the Entra app. After apply, replace `ALLOWED-USER-IDS` in `kv-wcp-shared` with workforce Entra object IDs (still `REPLACE_ME` until you do) and re-apply so the first staff login can bootstrap a Super Administrator. Terraform sets SWA `STRIPE_WEBHOOK_SECRET` from `STRIPE-WEBHOOK-SECRET` in the env Key Vault, so store the signing secret there and re-apply; until then webhooks return 503. Create the Stripe webhook endpoint in the Dashboard (test for staging, live for prod) pointing at `https://<swa-host>/api/stripeWebhook` with events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, and `charge.refunded` (plus `invoice.paid` only while legacy Stripe Invoices are still open). Rent charges and balances live in Azure SQL; Stripe only processes the portal payments. Staging has `RENT_PAYMENTS_ENABLED=true`; prod stays false until go-live.
 
 ## 3. External ID
 

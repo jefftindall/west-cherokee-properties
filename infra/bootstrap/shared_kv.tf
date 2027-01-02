@@ -111,28 +111,6 @@ resource "azurerm_key_vault_secret" "sent_api_key" {
   }
 }
 
-resource "azurerm_key_vault_secret" "acs_connection_string" {
-  name         = "ACS-CONNECTION-STRING"
-  value        = "REPLACE_ME"
-  key_vault_id = azurerm_key_vault.shared.id
-  depends_on   = [azurerm_role_assignment.shared_kv_admin]
-
-  lifecycle {
-    ignore_changes = [value]
-  }
-}
-
-resource "azurerm_key_vault_secret" "acs_email_sender" {
-  name         = "ACS-EMAIL-SENDER"
-  value        = "REPLACE_ME"
-  key_vault_id = azurerm_key_vault.shared.id
-  depends_on   = [azurerm_role_assignment.shared_kv_admin]
-
-  lifecycle {
-    ignore_changes = [value]
-  }
-}
-
 resource "azurerm_key_vault_secret" "allowed_user_ids" {
   name         = "ALLOWED-USER-IDS"
   value        = "REPLACE_ME"

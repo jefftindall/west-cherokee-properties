@@ -30,3 +30,8 @@ output "shared_key_vault_name" {
 output "shared_key_vault_resource_group_name" {
   value = azurerm_resource_group.shared.name
 }
+
+output "email_domain_verification_records" {
+  description = "DNS records that prove ownership of the sending domain (not secret)"
+  value       = azurerm_email_communication_service_domain.shared.verification_records
+}

@@ -70,8 +70,8 @@ Terraform `lifecycle.ignore_changes = [value]` on these secrets: vault updates s
 | `TURNSTILE-SECRET-KEY` | Cloudflare Turnstile → Secret key | `--file` into `kv-wcp-shared` |
 | `ALERT-EMAIL` | Budget / monitor inbox | `--file` into `kv-wcp-shared` |
 | `ALERT-PHONE` | Staff SMS pager / SMS preview sink (E.164 or US 10-digit) | `--file` into `kv-wcp-shared` |
-| `ACS-CONNECTION-STRING` | Azure Communication Services | `--file` into `kv-wcp-shared` |
-| `ACS-EMAIL-SENDER` | ACS MailFrom address | `--file` into `kv-wcp-shared` |
+| `ACS-CONNECTION-STRING` | `acs-wcp-shared` primary key | Bootstrap Terraform writes it; after rotating the key in Azure, re-apply bootstrap |
+| `ACS-EMAIL-SENDER` | `DoNotReply@westcherokee.com` | Bootstrap Terraform writes it; do not set by hand |
 | `SENT-API-KEY` | Sent (send.dm) API key for SMS | `--file` into `kv-wcp-shared` |
 | `ALLOWED-USER-IDS` | Workforce Entra object IDs (comma-separated) | `--file` into `kv-wcp-shared` |
 | `EXTERNAL-ID-CLIENT-ID` | External ID app registration | `--file` into `kv-wcp-shared` |
@@ -116,17 +116,7 @@ terraform apply tfplan
 | `SQL-ADMIN-PASSWORD` | terraform | terraform | Rotate SQL login, then rewrite connection string |
 | `SQL-CONNECTION-STRING` | terraform | terraform | Must match `wcpadmin` password on `sql-wcp-<env>.database.windows.net` |
 
-`AAD_CLIENT_ID` / `AAD_CLIENT_SECRET` are set by env Terraform from the Entra app (also stored as `AAD-CLIENT-ID` / `AAD-CLIENT-SECRET` in the env vault). Do not set them by hand — the next apply would overwrite. Copy only the webhook signing secret onto the Static Web App **without** printing. Do not `set -x`.
-
-```bash
-# Staging — repeat for prod: swa-wcp-prod, rg-wcp-prod, kv-wcp-prod
-az staticwebapp appsettings set \
-  --name swa-wcp-staging \
-  --resource-group rg-wcp-staging \
-  --output none \
-  --setting-names \
-    STRIPE_WEBHOOK_SECRET="$(az keyvault secret show --vault-name kv-wcp-staging --name STRIPE-WEBHOOK-SECRET --query value -o tsv)"
-```
+`AAD_CLIENT_ID` / `AAD_CLIENT_SECRET` are set by env Terraform from the Entra app (also stored as `AAD-CLIENT-ID` / `AAD-CLIENT-SECRET` in the env vault). Do not set them by hand — the next apply would overwrite. `STRIPE_WEBHOOK_SECRET` works the same way: store the signing secret in the env vault, then re-apply the env stack (manual `CD: main` dispatch). Setting it on the Static Web App by hand does not last, because the next apply removes it.
 
 ### Entra SWA client secret
 
