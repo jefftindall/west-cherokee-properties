@@ -87,6 +87,9 @@ Site is `output: 'static'`. Do **not** use runtime Astro `[id].astro` for SQL re
 | OP-28 | done | 2 | Runbook [`rent-invoice-catch-up.md`](../runbooks/rent-invoice-catch-up.md) |
 | OP-29 | done | 2 | Per-renter `auto_communications_enabled` (default off) + consent UI; auto scheduler gated by consent; one-off balance notice + create/catch-up `notify` (default false) |
 | OP-33 | done | 2 | Renter-confirmed consent per channel: emailed or copied link, portal card, `/consent` page with codes, audit in `consent_events`; public `/privacy` and `/terms` |
+| OP-34 | done | 2 | Ledger corrections: reverse hand-recorded payments, correct charges, waive late fees; `ledger_adjustments` history |
+| OP-35 | done | 2 | Stripe refunds and disputes update the balance automatically and alert staff |
+| OP-36 | done | 2 | First month billed here + one starting balance per lease, for leases moving from QuickBooks |
 
 Suggested PR sequence: OP-01–04 → OP-05–09 → OP-10–12 → OP-13–14 → OP-15–16 → OP-17–20 (+ Playwright for dashboard, digest preview, deep-link login).
 
@@ -148,6 +151,7 @@ Every timer wrapped in `runMonitoredJob`. Failure or missed run opens `workflow_
 
 ## Revision notes
 
+- 2027-01-01: OP-34–36 — ledger corrections, refund/dispute handling, and starting balances. Widened `payments.stripe_event_id` to 255: the key for a real Checkout session did not fit in 64 characters, so portal payments could not be saved to Azure SQL.
 - 2027-01-01: OP-33 — renters confirm email and SMS consent themselves; the staff checkbox alone no longer counts as consent.
 - 2026-11-08: OP-30–32 — Sent (`send.dm`) SMS dual-channel with ACS email for renters; staff contact SMS to `ALERT-PHONE`; OP-18 pager provider is Sent (not ACS SMS).
 - 2026-11-07: OP-29 — per-renter `auto_communications_enabled` (default off) with consent notice; daily auto scheduler skips without consent; catch-up/create `notify` default off; unit **Email balance notice** one-off; agent rule `renter-communications.mdc`.

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { APPLICATION_STATUSES, normalizeApplication } from './applications.js';
 import { assertUnitVacant, normalizeLease } from './leases.js';
 import { normalizeInvoice } from './invoices.js';
+import { LEDGER_CHANGED, normalizeAdjustment } from './ledgerAdjustments.js';
 import { normalizeServiceRequest } from './serviceRequests.js';
 import { ROLE } from './permissions.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
@@ -26,6 +27,7 @@ export function createMemoryStore() {
     invoices: [],
     payments: [],
     paymentCheckouts: [],
+    ledgerAdjustments: [],
     serviceRequests: [],
     communicationLog: [],
     consentRequests: [],
@@ -150,7 +152,12 @@ export function createMemoryStore() {
     getLeasesForPerson: async (personId) => clone(db.leases.filter((l) => l.personId === personId)),
 
     async createInvoice(input) {
-      const row = normalizeInvoice({ ...input, id: input.id || `inv-${randomUUID()}`, status: input.status || 'open' });
+      const row = normalizeInvoice({
+        ...input,
+        id: input.id || `inv-${randomUUID()}`,
+        status: input.status || 'open',
+        lateFeeCents: input.lateFeeCents ?? 0,
+      });
       if (!db.leases.some((l) => l.id === row.leaseId)) throw new NotFoundError('Lease not found.');
       const dup = db.invoices.find(
         (i) => i.leaseId === row.leaseId && i.periodStart === row.periodStart && i.periodEnd === row.periodEnd,
@@ -181,6 +188,7 @@ export function createMemoryStore() {
         method: input.method || '',
         notes: input.notes || '',
         recordedBy: input.recordedBy || '',
+        reversedCents: 0,
         createdAt: input.createdAt || new Date().toISOString(),
       };
       if (payment.stripeEventId && db.payments.some((p) => p.stripeEventId === payment.stripeEventId)) {
@@ -222,6 +230,45 @@ export function createMemoryStore() {
       row.updatedAt = new Date().toISOString();
       return clone(row);
     },
+
+    getPaymentCheckoutByPaymentIntent: async (paymentIntentId) =>
+      clone(db.paymentCheckouts.find((row) => row.stripePaymentIntentId === paymentIntentId) || null),
+
+    /** One correction: history row plus the invoice/payment change it describes. See ledger.js. */
+    async recordLedgerChange({ adjustment, newInvoice, invoice, payment }) {
+      const existing =
+        adjustment.stripeKey && db.ledgerAdjustments.find((row) => row.stripeKey === adjustment.stripeKey);
+      if (existing) return { duplicate: true, adjustment: clone(existing) };
+      const invoiceRow = invoice && db.invoices.find((row) => row.id === invoice.id);
+      const paymentRow = payment && db.payments.find((row) => row.id === payment.id);
+      if (
+        (invoice &&
+          (invoiceRow?.amountCents !== invoice.expected.amountCents ||
+            invoiceRow?.paidCents !== invoice.expected.paidCents)) ||
+        (payment && paymentRow?.reversedCents !== payment.expectedReversedCents)
+      ) {
+        throw new ConflictError(LEDGER_CHANGED);
+      }
+      const created = newInvoice ? await this.createInvoice(newInvoice) : null;
+      if (invoiceRow) Object.assign(invoiceRow, invoice.patch);
+      if (paymentRow) paymentRow.reversedCents = payment.reversedCents;
+      const row = normalizeAdjustment({ ...adjustment, invoiceId: created?.id || adjustment.invoiceId });
+      db.ledgerAdjustments.push(row);
+      return {
+        duplicate: false,
+        adjustment: clone(row),
+        invoice: created || clone(invoiceRow || null),
+        payment: clone(paymentRow || null),
+      };
+    },
+    listLedgerAdjustments: async ({ leaseId, stripePaymentIntentId } = {}) =>
+      clone(
+        db.ledgerAdjustments.filter(
+          (row) =>
+            (!leaseId || row.leaseId === leaseId) &&
+            (!stripePaymentIntentId || row.stripePaymentIntentId === stripePaymentIntentId),
+        ),
+      ),
 
     async createServiceRequest(input) {
       const row = normalizeServiceRequest({

@@ -7,6 +7,7 @@ import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { APPLICATION_STATUSES, normalizeApplication } from './applications.js';
 import { assertUnitVacant, normalizeLease } from './leases.js';
 import { normalizeInvoice } from './invoices.js';
+import { LEDGER_CHANGED, normalizeAdjustment } from './ledgerAdjustments.js';
 import { normalizeServiceRequest } from './serviceRequests.js';
 import { ROLE } from './permissions.js';
 import { SEEDED_PROPERTIES, SEEDED_UNITS } from './propertySeed.js';
@@ -71,6 +72,39 @@ export function createSqlStore(connectionString) {
       INSERT INTO dbo.units (id, property_id, label, bedrooms, bathrooms, available) VALUES
       ${unitValues};
     `);
+  }
+
+  /** `request` starts a request on the pool or inside a transaction. */
+  async function insertInvoice(request, input) {
+    const row = normalizeInvoice({
+      ...input,
+      id: input.id || `inv-${randomUUID()}`,
+      status: input.status || 'open',
+      lateFeeCents: input.lateFeeCents ?? 0,
+    });
+    const dup = await request()
+      .input('leaseId', sql.NVarChar, row.leaseId)
+      .input('periodStart', sql.Date, row.periodStart)
+      .input('periodEnd', sql.Date, row.periodEnd)
+      .query(
+        'SELECT id FROM dbo.invoices WHERE lease_id = @leaseId AND period_start = @periodStart AND period_end = @periodEnd',
+      );
+    if (dup.recordset[0]) throw new ConflictError('An invoice already exists for that period.');
+    await request()
+      .input('id', sql.NVarChar, row.id)
+      .input('leaseId', sql.NVarChar, row.leaseId)
+      .input('periodStart', sql.Date, row.periodStart)
+      .input('periodEnd', sql.Date, row.periodEnd)
+      .input('amountCents', sql.Int, row.amountCents)
+      .input('paidCents', sql.Int, row.paidCents)
+      .input('status', sql.NVarChar, row.status)
+      .input('billingSource', sql.NVarChar, row.billingSource)
+      .input('lateFeeCents', sql.Int, row.lateFeeCents)
+      .query(
+        `INSERT INTO dbo.invoices (id, lease_id, period_start, period_end, amount_cents, paid_cents, status, billing_source, late_fee_cents)
+         VALUES (@id, @leaseId, @periodStart, @periodEnd, @amountCents, @paidCents, @status, @billingSource, @lateFeeCents)`,
+      );
+    return row;
   }
 
   return {
@@ -311,9 +345,10 @@ export function createSqlStore(connectionString) {
           .input('rentCents', sql.Int, row.rentCents)
           .input('status', sql.NVarChar, row.status)
           .input('termsJson', sql.NVarChar, JSON.stringify(row.terms || {}))
+          .input('billingStartMonth', sql.Char(7), row.billingStartMonth || null)
           .query(
-            `INSERT INTO dbo.leases (id, unit_id, person_id, start_date, end_date, rent_cents, status, terms_json)
-             VALUES (@id, @unitId, @personId, @startDate, @endDate, @rentCents, @status, @termsJson)`,
+            `INSERT INTO dbo.leases (id, unit_id, person_id, start_date, end_date, rent_cents, status, terms_json, billing_start_month)
+             VALUES (@id, @unitId, @personId, @startDate, @endDate, @rentCents, @status, @termsJson, @billingStartMonth)`,
           );
       } catch (err) {
         if (String(err.message || '').includes('ux_leases_one_active_unit')) {
@@ -341,9 +376,10 @@ export function createSqlStore(connectionString) {
         .input('rentCents', sql.Int, row.rentCents)
         .input('status', sql.NVarChar, row.status)
         .input('termsJson', sql.NVarChar, JSON.stringify(row.terms || {}))
+        .input('billingStartMonth', sql.Char(7), row.billingStartMonth || null)
         .query(
           `UPDATE dbo.leases SET start_date = @startDate, end_date = @endDate, rent_cents = @rentCents,
-           status = @status, terms_json = @termsJson WHERE id = @id`,
+           status = @status, terms_json = @termsJson, billing_start_month = @billingStartMonth WHERE id = @id`,
         );
       if (!result.rowsAffected[0]) throw new NotFoundError('Lease not found.');
       return row;
@@ -354,10 +390,12 @@ export function createSqlStore(connectionString) {
         SELECT id, unit_id AS unitId, person_id AS personId,
                CONVERT(char(10), start_date, 23) AS startDate,
                CONVERT(char(10), end_date, 23) AS endDate,
-               rent_cents AS rentCents, status, terms_json AS termsJson
+               rent_cents AS rentCents, status, terms_json AS termsJson,
+               billing_start_month AS billingStartMonth
         FROM dbo.leases`);
       return result.recordset.map(({ termsJson, ...row }) => ({
         ...row,
+        billingStartMonth: row.billingStartMonth || '',
         terms: parseJson(termsJson, {}),
       }));
     },
@@ -374,32 +412,8 @@ export function createSqlStore(connectionString) {
       return rows.filter((row) => row.personId === personId);
     },
     async createInvoice(input) {
-      const row = normalizeInvoice({ ...input, id: input.id || `inv-${randomUUID()}`, status: input.status || 'open' });
       const p = await pool();
-      const dup = await p
-        .request()
-        .input('leaseId', sql.NVarChar, row.leaseId)
-        .input('periodStart', sql.Date, row.periodStart)
-        .input('periodEnd', sql.Date, row.periodEnd)
-        .query(
-          'SELECT id FROM dbo.invoices WHERE lease_id = @leaseId AND period_start = @periodStart AND period_end = @periodEnd',
-        );
-      if (dup.recordset[0]) throw new ConflictError('An invoice already exists for that period.');
-      await p
-        .request()
-        .input('id', sql.NVarChar, row.id)
-        .input('leaseId', sql.NVarChar, row.leaseId)
-        .input('periodStart', sql.Date, row.periodStart)
-        .input('periodEnd', sql.Date, row.periodEnd)
-        .input('amountCents', sql.Int, row.amountCents)
-        .input('paidCents', sql.Int, row.paidCents)
-        .input('status', sql.NVarChar, row.status)
-        .input('billingSource', sql.NVarChar, row.billingSource)
-        .query(
-          `INSERT INTO dbo.invoices (id, lease_id, period_start, period_end, amount_cents, paid_cents, status, billing_source)
-           VALUES (@id, @leaseId, @periodStart, @periodEnd, @amountCents, @paidCents, @status, @billingSource)`,
-        );
-      return row;
+      return insertInvoice(() => p.request(), input);
     },
     async listInvoices() {
       const p = await pool();
@@ -408,7 +422,7 @@ export function createSqlStore(connectionString) {
                CONVERT(char(10), period_start, 23) AS periodStart,
                CONVERT(char(10), period_end, 23) AS periodEnd,
                amount_cents AS amountCents, paid_cents AS paidCents, status,
-               billing_source AS billingSource,
+               billing_source AS billingSource, late_fee_cents AS lateFeeCents, late_fee_waived AS lateFeeWaived,
                stripe_invoice_id AS stripeInvoiceId,
                hosted_invoice_url AS hostedInvoiceUrl,
                receipt_url AS receiptUrl
@@ -434,12 +448,14 @@ export function createSqlStore(connectionString) {
         .input('status', sql.NVarChar, next.status)
         .input('amountCents', sql.Int, next.amountCents)
         .input('paidCents', sql.Int, Number(next.paidCents) || 0)
+        .input('lateFeeCents', sql.Int, next.lateFeeCents ?? null)
+        .input('lateFeeWaived', sql.Bit, next.lateFeeWaived ? 1 : 0)
         .input('stripeInvoiceId', sql.NVarChar, next.stripeInvoiceId || '')
         .input('hostedInvoiceUrl', sql.NVarChar, next.hostedInvoiceUrl || '')
         .input('receiptUrl', sql.NVarChar, next.receiptUrl || '')
         .query(
           `UPDATE dbo.invoices SET status = @status, amount_cents = @amountCents, paid_cents = @paidCents,
-           stripe_invoice_id = @stripeInvoiceId, hosted_invoice_url = @hostedInvoiceUrl, receipt_url = @receiptUrl
+           late_fee_cents = @lateFeeCents, late_fee_waived = @lateFeeWaived, stripe_invoice_id = @stripeInvoiceId, hosted_invoice_url = @hostedInvoiceUrl, receipt_url = @receiptUrl
            WHERE id = @id`,
         );
       return next;
@@ -544,16 +560,120 @@ export function createSqlStore(connectionString) {
         ? await req.input('invoiceId', sql.NVarChar, invoiceId).query(
             `SELECT id, invoice_id AS invoiceId, amount_cents AS amountCents, stripe_event_id AS stripeEventId,
                     stripe_payment_intent_id AS stripePaymentIntentId, receipt_url AS receiptUrl,
-                    source, method, notes, recorded_by AS recordedBy, created_at AS createdAt
+                    source, method, notes, recorded_by AS recordedBy, reversed_cents AS reversedCents, created_at AS createdAt
              FROM dbo.payments WHERE invoice_id = @invoiceId`,
           )
         : await req.query(
             `SELECT id, invoice_id AS invoiceId, amount_cents AS amountCents, stripe_event_id AS stripeEventId,
                     stripe_payment_intent_id AS stripePaymentIntentId, receipt_url AS receiptUrl,
-                    source, method, notes, recorded_by AS recordedBy, created_at AS createdAt
+                    source, method, notes, recorded_by AS recordedBy, reversed_cents AS reversedCents, created_at AS createdAt
              FROM dbo.payments`,
           );
       return result.recordset;
+    },
+    async getPaymentCheckoutByPaymentIntent(paymentIntentId) {
+      const p = await pool();
+      const result = await p
+        .request()
+        .input('paymentIntentId', sql.NVarChar, paymentIntentId)
+        .query('SELECT TOP 1 id FROM dbo.payment_checkouts WHERE stripe_payment_intent_id = @paymentIntentId');
+      return result.recordset[0] ? this.getPaymentCheckout(result.recordset[0].id) : null;
+    },
+    /** One correction: history row plus the invoice/payment change it describes, in one transaction. See ledger.js. */
+    async recordLedgerChange({ adjustment, newInvoice, invoice, payment }) {
+      const p = await pool();
+      const tx = new sql.Transaction(p);
+      await tx.begin();
+      let row;
+      let created = null;
+      try {
+        if (adjustment.stripeKey) {
+          const existing = await tx
+            .request()
+            .input('stripeKey', sql.NVarChar, adjustment.stripeKey)
+            .query('SELECT id FROM dbo.ledger_adjustments WITH (UPDLOCK, HOLDLOCK) WHERE stripe_key = @stripeKey');
+          if (existing.recordset[0]) {
+            await tx.rollback();
+            return { duplicate: true, adjustment: { id: existing.recordset[0].id } };
+          }
+        }
+        if (newInvoice) created = await insertInvoice(() => tx.request(), newInvoice);
+        if (invoice) {
+          const { patch, expected } = invoice;
+          const result = await tx
+            .request()
+            .input('id', sql.NVarChar, invoice.id)
+            .input('expectedAmount', sql.Int, expected.amountCents)
+            .input('expectedPaid', sql.Int, expected.paidCents)
+            .input('amountCents', sql.Int, patch.amountCents ?? null)
+            .input('paidCents', sql.Int, patch.paidCents ?? null)
+            .input('lateFeeCents', sql.Int, patch.lateFeeCents ?? null)
+            .input('lateFeeWaived', sql.Bit, patch.lateFeeWaived ?? null)
+            .input('status', sql.NVarChar, patch.status)
+            .query(
+              `UPDATE dbo.invoices SET amount_cents = COALESCE(@amountCents, amount_cents),
+                 paid_cents = COALESCE(@paidCents, paid_cents), late_fee_cents = COALESCE(@lateFeeCents, late_fee_cents),
+                 late_fee_waived = COALESCE(@lateFeeWaived, late_fee_waived), status = @status
+               WHERE id = @id AND amount_cents = @expectedAmount AND paid_cents = @expectedPaid`,
+            );
+          if (!result.rowsAffected[0]) throw new ConflictError(LEDGER_CHANGED);
+        }
+        if (payment) {
+          const result = await tx
+            .request()
+            .input('id', sql.NVarChar, payment.id)
+            .input('expected', sql.Int, payment.expectedReversedCents)
+            .input('reversedCents', sql.Int, payment.reversedCents)
+            .query('UPDATE dbo.payments SET reversed_cents = @reversedCents WHERE id = @id AND reversed_cents = @expected');
+          if (!result.rowsAffected[0]) throw new ConflictError(LEDGER_CHANGED);
+        }
+        row = normalizeAdjustment({ ...adjustment, invoiceId: created?.id || adjustment.invoiceId });
+        await tx
+          .request()
+          .input('id', sql.NVarChar, row.id)
+          .input('kind', sql.NVarChar, row.kind)
+          .input('leaseId', sql.NVarChar, row.leaseId)
+          .input('invoiceId', sql.NVarChar, row.invoiceId)
+          .input('paymentId', sql.NVarChar, row.paymentId)
+          .input('amountCents', sql.Int, row.amountCents)
+          .input('reason', sql.NVarChar, row.reason)
+          .input('recordedBy', sql.NVarChar, row.recordedBy)
+          .input('paymentIntentId', sql.NVarChar, row.stripePaymentIntentId)
+          .input('stripeKey', sql.NVarChar, row.stripeKey)
+          .input('createdAt', sql.DateTime2, new Date(row.createdAt))
+          .query(
+            `INSERT INTO dbo.ledger_adjustments (id, kind, lease_id, invoice_id, payment_id, amount_cents, reason,
+               recorded_by, stripe_payment_intent_id, stripe_key, created_at)
+             VALUES (@id, @kind, @leaseId, @invoiceId, @paymentId, @amountCents, @reason,
+               @recordedBy, @paymentIntentId, @stripeKey, @createdAt)`,
+          );
+        await tx.commit();
+      } catch (err) {
+        await tx.rollback().catch(() => {});
+        throw err;
+      }
+      return {
+        duplicate: false,
+        adjustment: row,
+        invoice: created || (invoice ? await this.getInvoice(invoice.id) : null),
+        payment: payment ? (await this.listPayments()).find((entry) => entry.id === payment.id) : null,
+      };
+    },
+    async listLedgerAdjustments({ leaseId, stripePaymentIntentId } = {}) {
+      const p = await pool();
+      const result = await p
+        .request()
+        .input('leaseId', sql.NVarChar, leaseId || null)
+        .input('paymentIntentId', sql.NVarChar, stripePaymentIntentId || null)
+        .query(
+          `SELECT id, kind, lease_id AS leaseId, invoice_id AS invoiceId, payment_id AS paymentId,
+                  amount_cents AS amountCents, reason, recorded_by AS recordedBy,
+                  stripe_payment_intent_id AS stripePaymentIntentId, stripe_key AS stripeKey, created_at AS createdAt
+           FROM dbo.ledger_adjustments
+           WHERE (@leaseId IS NULL OR lease_id = @leaseId)
+             AND (@paymentIntentId IS NULL OR stripe_payment_intent_id = @paymentIntentId)`,
+        );
+      return result.recordset.map((entry) => ({ ...entry, createdAt: entry.createdAt.toISOString() }));
     },
     async createServiceRequest(input) {
       const row = normalizeServiceRequest({

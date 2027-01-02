@@ -1,4 +1,4 @@
-import { applyPaymentToInvoice, invoiceRemainingCents } from './invoices.js';
+import { applyPaymentToInvoice, invoiceLateFeeExempt, invoiceRemainingCents } from './invoices.js';
 import { formatMoney } from './leaseTerms.js';
 import { ensureStripeCustomer } from './stripeCustomers.js';
 import { openInvoicesForLease } from './unitDetail.js';
@@ -78,7 +78,9 @@ export function lateFeeNotice(lease, invoices, checkouts = [], now = new Date())
   const graceEndDay = 1 + GRACE_DAYS;
   const base = { lateFeeCents: LATE_FEE_CENTS, graceDays: GRACE_DAYS };
   const current = currentMonthPeriod(now);
-  const unpaidCurrent = invoicesForCurrentMonth(invoices, lease.id, now).filter((row) => row.status !== 'paid');
+  const unpaidCurrent = invoicesForCurrentMonth(invoices, lease.id, now).filter(
+    (row) => row.status !== 'paid' && !invoiceLateFeeExempt(row),
+  );
 
   if (unpaidCurrent.length) {
     const baseCents = expectedMonthlyChargeCents(lease);

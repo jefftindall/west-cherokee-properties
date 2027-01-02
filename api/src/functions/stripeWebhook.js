@@ -7,6 +7,7 @@ import {
   stripeWebhookClient,
   verifyStripeWebhookEvent,
 } from '../lib/stripeWebhook.js';
+import { alertStaffOfPaymentChange } from '../lib/staffAlerts.js';
 import { getStore } from '../lib/store.js';
 
 app.http('stripeWebhook', {
@@ -29,7 +30,12 @@ app.http('stripeWebhook', {
     }
     try {
       const result = await applyStripeLedgerEvent(verified.event, getStore(), stripe);
-      context.log('stripeWebhook', { ...stripeEventTelemetry(verified.event), kind: result.kind });
+      const alert = await alertStaffOfPaymentChange(getStore(), result);
+      context.log('stripeWebhook', {
+        ...stripeEventTelemetry(verified.event),
+        kind: result.kind,
+        ...(alert.errors.length ? { alertErrors: alert.errors } : {}),
+      });
       return jsonOk({ ok: true, kind: result.kind, correlationId });
     } catch (err) {
       const failure = failureResponse(err, correlationId);
