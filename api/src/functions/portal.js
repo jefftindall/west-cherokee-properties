@@ -44,10 +44,10 @@ app.http('portalMe', {
   }),
 });
 
-app.http('portalConsentLink', {
+app.http('portalConsentPost', {
   methods: ['POST'],
   authLevel: 'anonymous',
-  route: 'portal/consent-link',
+  route: 'portal/consent',
   handler: wrap(async (request) => {
     const { person } = await personForPortal(request);
     if (!person) {

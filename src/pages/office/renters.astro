@@ -189,7 +189,7 @@ import OfficeNav from '../../components/OfficeNav.astro';
       if (status) status.textContent = '';
       setButtonBusy(btn, true, delivery === 'email' ? 'Sending…' : 'Creating…');
       try {
-        const res = await apiFetch(`/api/office/people/${encodeURIComponent(person.id)}/consent-request`, {
+        const res = await apiFetch(`/api/office/people/${encodeURIComponent(person.id)}/consent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ delivery }),
