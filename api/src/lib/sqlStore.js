@@ -719,48 +719,31 @@ export function createSqlStore(connectionString) {
         .query('UPDATE dbo.service_requests SET status = @status WHERE id = @id');
       return next;
     },
-    async getTenantCommunicationState(leaseId) {
+    /** What this lease was last sent. Preview and live history are separate. */
+    async getTenantCommunicationState(leaseId, preview = false) {
       const p = await pool();
-      const result = await p.request().input('leaseId', sql.NVarChar, leaseId).query(`
-        SELECT lease_id AS leaseId,
-               CONVERT(char(10), last_sent_date, 23) AS lastSentDate,
-               last_message_type AS lastMessageType,
-               CONVERT(char(10), last_invoice_notice_period, 23) AS lastInvoiceNoticePeriod,
-               updated_at AS updatedAt
-        FROM dbo.tenant_communication_state WHERE lease_id = @leaseId`);
-      return result.recordset[0] || null;
-    },
-    async upsertTenantCommunicationState(leaseId, patch) {
-      const p = await pool();
-      const current = (await this.getTenantCommunicationState(leaseId)) || {
-        leaseId,
-        lastSentDate: '',
-        lastMessageType: '',
-        lastInvoiceNoticePeriod: '',
-      };
-      const next = { ...current, ...patch, leaseId };
-      await p
+      const result = await p
         .request()
         .input('leaseId', sql.NVarChar, leaseId)
-        .input('lastSentDate', sql.Date, next.lastSentDate || null)
-        .input('lastMessageType', sql.NVarChar, next.lastMessageType || '')
-        .input('lastInvoiceNoticePeriod', sql.Date, next.lastInvoiceNoticePeriod || null)
-        .query(
-          `MERGE dbo.tenant_communication_state AS t
-           USING (SELECT @leaseId AS lease_id) AS s ON t.lease_id = s.lease_id
-           WHEN MATCHED THEN UPDATE SET last_sent_date = @lastSentDate, last_message_type = @lastMessageType,
-             last_invoice_notice_period = @lastInvoiceNoticePeriod, updated_at = SYSUTCDATETIME()
-           WHEN NOT MATCHED THEN INSERT (lease_id, last_sent_date, last_message_type, last_invoice_notice_period)
-             VALUES (@leaseId, @lastSentDate, @lastMessageType, @lastInvoiceNoticePeriod);`,
-        );
-      return next;
+        .input('preview', sql.Bit, preview ? 1 : 0)
+        .query(`
+        SELECT TOP 1 lease_id AS leaseId,
+               CONVERT(char(10), sent_date, 23) AS lastSentDate,
+               message_type AS lastMessageType,
+               (SELECT TOP 1 CONVERT(char(10), n.period_start, 23) FROM dbo.communication_log n
+                WHERE n.lease_id = @leaseId AND n.preview = @preview AND n.message_type = 'invoice_notice'
+                ORDER BY n.sent_date DESC) AS lastInvoiceNoticePeriod
+        FROM dbo.communication_log WHERE lease_id = @leaseId AND preview = @preview
+        ORDER BY sent_date DESC`);
+      return result.recordset[0] || null;
     },
-    async getCommunicationLogForLeaseDate(leaseId, sentDate) {
+    async getCommunicationLogForLeaseDate(leaseId, sentDate, preview = false) {
       const p = await pool();
       const result = await p
         .request()
         .input('leaseId', sql.NVarChar, leaseId)
         .input('sentDate', sql.Date, sentDate)
+        .input('preview', sql.Bit, preview ? 1 : 0)
         .query(
           `SELECT id, lease_id AS leaseId, message_type AS messageType,
                   CONVERT(char(10), sent_date, 23) AS sentDate,
@@ -768,7 +751,7 @@ export function createSqlStore(connectionString) {
                   email_sent AS emailSent, sms_sent AS smsSent, preview,
                   CONVERT(char(10), period_start, 23) AS periodStart,
                   created_at AS createdAt
-           FROM dbo.communication_log WHERE lease_id = @leaseId AND sent_date = @sentDate`,
+           FROM dbo.communication_log WHERE lease_id = @leaseId AND sent_date = @sentDate AND preview = @preview`,
         );
       return result.recordset[0] || null;
     },

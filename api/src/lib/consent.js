@@ -4,6 +4,7 @@ import { CONSENT_WORDING_VERSION, consentWording, MANUAL_CHECK_WORDING } from '.
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { formatPhoneDisplay, toE164 } from './people.js';
 import { sentConfigured, sendTenantSms } from './sentNotify.js';
+import { smsTemplate } from './smsTemplates.js';
 import { rentCommunicationsPreview } from './stripeWebhook.js';
 
 export const CONSENT_LINK_DAYS = 14;
@@ -94,8 +95,10 @@ export async function emailConsentRequest(
       subject: 'Please confirm how we may contact you',
       plainText:
         `Hi ${person.displayName},\n\n` +
-        'We are moving rent invoices, reminders, and account messages to our own website, and we would like to add text messages. ' +
-        'Please tell us whether we may email you, text you, or both:\n\n' +
+        'We are moving rent invoices, reminders, and account messages to our own website' +
+        (sentConfigured(env)
+          ? ', and we would like to add text messages. Please tell us whether we may email you, text you, or both:\n\n'
+          : '. Please tell us whether we may email them to you:\n\n') +
         `${url}\n\n` +
         `It takes about a minute. The link is only for you and works for ${CONSENT_LINK_DAYS} days. ` +
         'If you prefer no messages, we will ask you to agree to check your balance and pay on time without them.\n\n— West Cherokee Properties',
@@ -157,6 +160,9 @@ export async function sendConsentCode(
   const { request, person } = await openRequest(store, token, now);
   const to = contactValue(person, channel);
   if (!to) throw new ValidationError('We have no contact on file for that. Please call the office.');
+  if (!channelAvailable(person, channel, env)) {
+    throw new ValidationError('That option is not available right now. Please call the office.');
+  }
 
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const reserved = await store.reserveConsentCode({
@@ -185,7 +191,7 @@ export async function sendConsentCode(
     if (channel === 'sms') {
       // Preview only: copy the code to the staff inbox first, because a test text may be sandboxed or blocked.
       if (preview) await sendEmail({ ...email, to: `text to ${to}` });
-      await sendSms({ to, text, preview, env });
+      await sendSms({ to, ...smsTemplate('consent_code', { code }), preview, env });
     } else {
       await sendEmail(email);
     }

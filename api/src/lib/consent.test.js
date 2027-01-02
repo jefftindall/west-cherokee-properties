@@ -11,7 +11,7 @@ import {
 import { runRentCommunicationScheduler, sendLeaseBalanceNotice } from './rentCommunications.js';
 import { createMemoryStore } from './store.js';
 
-const env = { SENT_API_KEY: 'key', SITE_URL: 'https://wcp.example' };
+const env = { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key', SITE_URL: 'https://wcp.example' };
 const now = new Date('2027-01-10T15:00:00Z');
 const later = (ms) => new Date(now.getTime() + ms);
 
@@ -36,7 +36,7 @@ async function getCode(store, token, channel, at = now, testEnv = env) {
   await sendConsentCode(store, token, channel, {
     env: testEnv,
     now: at,
-    sendSms: async (m) => { text = m.text; },
+    sendSms: async (m) => { text = m.parameters.code; },
     sendEmail: async (m) => { text = m.plainText; },
   });
   return text.match(/\d{6}/)[0];
@@ -162,6 +162,21 @@ test('the staff checkbox alone sends nothing, and a no to texts also stops one-o
   const token = await linkToken(store, person);
   await submitConsent(store, token, { email: false, sms: false, manualCheck: true }, { env, now });
   await assert.rejects(() => sendLeaseBalanceNotice(store, lease.id, { env: live, now }), /no email or phone/);
+});
+
+test('while texts are off, only email is offered', async () => {
+  const { store, person } = await setup();
+  const textsOff = { ...env, TEXTS_ENABLED: 'false' };
+  let mail;
+  await emailConsentRequest(store, person, { env: textsOff, now, sendEmail: async (m) => { mail = m; } });
+  assert.doesNotMatch(mail.plainText, /text/i);
+  const token = mail.plainText.match(/#(\S+)/)[1];
+  assert.equal((await viewConsent(store, token, { env: textsOff, now })).channels.sms.available, false);
+  await assert.rejects(() => sendConsentCode(store, token, 'sms', { env: textsOff, now }), /not available/);
+  await submitConsent(store, token, { email: true, sms: false }, { env: textsOff, now });
+  const saved = await store.getPerson(person.id);
+  assert.equal(saved.emailConsentStatus, 'granted');
+  assert.equal(saved.smsConsentStatus, '', 'never asked, so they can be asked later');
 });
 
 test('choosing no messages requires agreeing to check and pay without notices', async () => {

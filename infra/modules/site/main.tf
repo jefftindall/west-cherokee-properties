@@ -92,6 +92,7 @@ resource "azurerm_static_web_app" "main" {
     SENT_API_KEY                 = data.azurerm_key_vault_secret.sent_api_key.value
     ALERT_PHONE                  = data.azurerm_key_vault_secret.alert_phone.value
     SENT_SANDBOX                 = var.environment == "prod" ? "false" : "true"
+    TEXTS_ENABLED                = var.texts_enabled ? "true" : "false"
     ALLOWED_USER_IDS             = data.azurerm_key_vault_secret.allowed_user_ids.value
     AAD_CLIENT_ID                = azuread_application.swa.client_id
     AAD_CLIENT_SECRET            = azuread_application_password.swa.value
