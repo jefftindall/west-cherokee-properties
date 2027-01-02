@@ -309,3 +309,35 @@ test('buildCommunicationMessage balance_notice includes balance and portal link'
   assert.match(content.plainText, /\$1,450\.00/);
   assert.match(content.plainText, /https:\/\/westcherokee\.example\/portal\/invoices/);
 });
+
+test('preview messages never count as already sent once messages go live', async () => {
+  const store = createMemoryStore();
+  const person = await store.upsertPerson({ displayName: 'Jordan', email: 'jordan@example.com' });
+  await grant(store, person.id, [['email', 'jordan@example.com']]);
+  const lease = await store.createLease({
+    unitId: 'unit-124-w-cherokee-a',
+    personId: person.id,
+    startDate: '2026-01-01',
+    endDate: '2027-12-31',
+    rentCents: 145000,
+  });
+  await store.createInvoice({
+    leaseId: lease.id,
+    periodStart: '2027-02-01',
+    periodEnd: '2027-02-28',
+    amountCents: 145000,
+  });
+  const now = new Date('2027-01-22T17:00:00.000Z');
+  const sent = { leaseId: lease.id, messageType: 'invoice_notice', sentDate: '2027-01-22', periodStart: '2027-02-01' };
+  await store.createCommunicationLog({ ...sent, preview: true });
+
+  const inPreview = await previewCommunications(store, now, { RENT_COMMUNICATIONS_PREVIEW: 'true' });
+  assert.equal(inPreview.messages.length, 0, 'preview does not repeat itself');
+  const live = await previewCommunications(store, now, {});
+  assert.equal(live.messages[0].messageType, 'invoice_notice');
+  assert.equal(live.messages[0].alreadySentToday, false);
+
+  await store.createCommunicationLog({ ...sent, preview: false });
+  assert.equal((await previewCommunications(store, now, {})).messages.length, 0, 'live does not repeat itself');
+  await assert.rejects(() => store.createCommunicationLog({ ...sent, preview: false }));
+});

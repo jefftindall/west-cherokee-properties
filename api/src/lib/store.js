@@ -27,7 +27,6 @@ export function createMemoryStore() {
     payments: [],
     paymentCheckouts: [],
     serviceRequests: [],
-    tenantCommunicationState: [],
     communicationLog: [],
     consentRequests: [],
     consentCodes: [],
@@ -241,27 +240,24 @@ export function createMemoryStore() {
       return clone(row);
     },
 
-    async getTenantCommunicationState(leaseId) {
-      return clone(db.tenantCommunicationState.find((row) => row.leaseId === leaseId) || null);
+    /** What this lease was last sent. Preview and live history are separate. */
+    async getTenantCommunicationState(leaseId, preview = false) {
+      const rows = db.communicationLog
+        .filter((row) => row.leaseId === leaseId && row.preview === preview)
+        .sort((a, b) => b.sentDate.localeCompare(a.sentDate));
+      if (!rows.length) return null;
+      return {
+        leaseId,
+        lastSentDate: rows[0].sentDate,
+        lastMessageType: rows[0].messageType,
+        lastInvoiceNoticePeriod: rows.find((row) => row.messageType === 'invoice_notice')?.periodStart || '',
+      };
     },
-    async upsertTenantCommunicationState(leaseId, patch) {
-      let row = db.tenantCommunicationState.find((entry) => entry.leaseId === leaseId);
-      if (!row) {
-        row = {
-          leaseId,
-          lastSentDate: '',
-          lastMessageType: '',
-          lastInvoiceNoticePeriod: '',
-          updatedAt: new Date().toISOString(),
-        };
-        db.tenantCommunicationState.push(row);
-      }
-      Object.assign(row, patch, { leaseId, updatedAt: new Date().toISOString() });
-      return clone(row);
-    },
-    async getCommunicationLogForLeaseDate(leaseId, sentDate) {
+    async getCommunicationLogForLeaseDate(leaseId, sentDate, preview = false) {
       return clone(
-        db.communicationLog.find((row) => row.leaseId === leaseId && row.sentDate === sentDate) || null,
+        db.communicationLog.find(
+          (row) => row.leaseId === leaseId && row.sentDate === sentDate && row.preview === preview,
+        ) || null,
       );
     },
     async createCommunicationLog(input) {
@@ -279,7 +275,7 @@ export function createMemoryStore() {
         createdAt: input.createdAt || new Date().toISOString(),
       };
       const dup = db.communicationLog.find(
-        (entry) => entry.leaseId === row.leaseId && entry.sentDate === row.sentDate,
+        (entry) => entry.leaseId === row.leaseId && entry.sentDate === row.sentDate && entry.preview === row.preview,
       );
       if (dup) throw new ConflictError('A communication was already logged for that lease and date.');
       db.communicationLog.push(row);

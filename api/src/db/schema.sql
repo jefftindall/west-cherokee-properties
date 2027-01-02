@@ -235,6 +235,7 @@ BEGIN
   );
 END;
 
+-- No longer read or written: the state now comes from communication_log. Kept so no data is dropped.
 IF OBJECT_ID('dbo.tenant_communication_state', 'U') IS NULL
 BEGIN
   CREATE TABLE dbo.tenant_communication_state (
@@ -257,8 +258,15 @@ BEGIN
     preview BIT NOT NULL CONSTRAINT df_comm_log_preview DEFAULT 0,
     period_start DATE NULL,
     created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-    CONSTRAINT ux_comm_log_lease_sent_date UNIQUE (lease_id, sent_date)
+    CONSTRAINT ux_comm_log_lease_sent_date_preview UNIQUE (lease_id, sent_date, preview)
   );
+END;
+
+-- One message per lease per day, counted separately for preview, so a preview never blocks a live message.
+IF OBJECT_ID('dbo.ux_comm_log_lease_sent_date', 'UQ') IS NOT NULL
+BEGIN
+  ALTER TABLE dbo.communication_log DROP CONSTRAINT ux_comm_log_lease_sent_date;
+  ALTER TABLE dbo.communication_log ADD CONSTRAINT ux_comm_log_lease_sent_date_preview UNIQUE (lease_id, sent_date, preview);
 END;
 
 IF COL_LENGTH('dbo.communication_log', 'recipient_phone') IS NULL

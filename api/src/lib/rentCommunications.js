@@ -280,6 +280,7 @@ export function selectCommunicationForLease({
 }
 
 export async function previewCommunications(store, now = new Date(), env = process.env) {
+  const preview = rentCommunicationsPreview(env);
   const [leases, invoices, people] = await Promise.all([
     store.listLeases(),
     store.listInvoices(),
@@ -290,8 +291,8 @@ export async function previewCommunications(store, now = new Date(), env = proce
   const rows = [];
 
   for (const lease of leases.filter((row) => row.status === 'active')) {
-    const commState = await store.getTenantCommunicationState(lease.id);
-    const existing = await store.getCommunicationLogForLeaseDate(lease.id, today);
+    const commState = await store.getTenantCommunicationState(lease.id, preview);
+    const existing = await store.getCommunicationLogForLeaseDate(lease.id, today, preview);
     const selected = selectCommunicationForLease({ lease, invoices, commState, now });
     if (!selected) continue;
     const person = peopleById.get(lease.personId);
@@ -355,7 +356,7 @@ export async function sendOneOffTenantCommunication(
     return { skipped: true, reason: 'no_tenant_contact' };
   }
 
-  const existingLog = await store.getCommunicationLogForLeaseDate(leaseId, today);
+  const existingLog = await store.getCommunicationLogForLeaseDate(leaseId, today, preview);
   if (existingLog) {
     return { skipped: true, reason: 'already_sent_today' };
   }
@@ -401,15 +402,6 @@ export async function sendOneOffTenantCommunication(
     preview,
     periodStart: periodStart || undefined,
   });
-
-  const statePatch = {
-    lastSentDate: today,
-    lastMessageType: messageType,
-  };
-  if (messageType === 'invoice_notice' && periodStart) {
-    statePatch.lastInvoiceNoticePeriod = periodStart;
-  }
-  await store.upsertTenantCommunicationState(leaseId, statePatch);
 
   return {
     skipped: false,
@@ -557,14 +549,6 @@ export async function runRentCommunicationScheduler(store, env = process.env, no
         periodStart: row.periodStart || undefined,
       });
 
-      const statePatch = {
-        lastSentDate: today,
-        lastMessageType: row.messageType,
-      };
-      if (row.messageType === 'invoice_notice' && row.periodStart) {
-        statePatch.lastInvoiceNoticePeriod = row.periodStart;
-      }
-      await store.upsertTenantCommunicationState(row.leaseId, statePatch);
       sent += 1;
     } catch (err) {
       errors.push({ leaseId: row.leaseId, error: err instanceof Error ? err.message : 'unknown' });
