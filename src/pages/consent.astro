@@ -29,7 +29,7 @@ import { site } from '../lib/site';
 
     <form id="consent-form" class="mt-4 hidden space-y-4" novalidate>
       <p class="text-muted">
-        Check the messages you want. You can choose emails, texts, or both.
+        Check the messages you want. You can choose emails, texts, or both. If you want none, check the last box.
       </p>
       {
         [
@@ -53,14 +53,15 @@ import { site } from '../lib/site';
           </fieldset>
         ))
       }
-      <fieldset id="manual-box" class="hidden rounded-lg border border-line bg-panel p-4" tabindex="-1">
+      <fieldset id="manual-box" class="rounded-lg border border-line bg-panel p-4 disabled:opacity-50">
         <label class="mb-0" for="manual-agree">
           <input id="manual-agree" type="checkbox" class="mt-1 shrink-0" style="width:1.25rem;height:1.25rem;margin-right:0.6rem;vertical-align:middle" aria-describedby="manual-wording" />
           <span class="text-base text-pine">No messages. I will check and pay on my own</span>
         </label>
         <p id="manual-wording" class="mt-2 text-sm text-muted"></p>
       </fieldset>
-      <button id="consent-submit" class="btn-primary" type="submit">Save my choices</button>
+      <button id="consent-submit" class="btn-primary" type="submit" aria-describedby="consent-hint" disabled>Save my choices</button>
+      <p id="consent-hint" class="text-sm text-muted">Check at least one option to save.</p>
       <p class="text-sm text-muted">
         Is your email or phone number wrong? Call <a class="text-grove underline" href={`tel:${site.phoneTel}`}>{site.phoneLabel}</a>
         {' '}or write <a class="text-grove underline" href={`mailto:${site.email}`}>{site.email}</a> before you save.
@@ -138,11 +139,20 @@ import { site } from '../lib/site';
       byId(`${channel}-code-area`).classList.toggle('hidden', !show);
     }
 
+    /** Emails or texts rule out "No messages"; saving needs at least one choice. */
+    function syncOptions() {
+      const wantsMessages = channels.some((channel) => agree(channel).checked);
+      if (wantsMessages) manualAgree.checked = false;
+      byId<HTMLFieldSetElement>('manual-box').disabled = wantsMessages;
+      const canSave = wantsMessages || manualAgree.checked;
+      submit.disabled = !canSave;
+      byId('consent-hint').classList.toggle('hidden', canSave);
+    }
+
     function render(next: View) {
       view = next;
       byId('manual-wording').textContent = next.manualCheck.wording;
       manualAgree.checked = next.manualCheck.accepted;
-      byId('manual-box').classList.toggle('hidden', !next.manualCheck.accepted);
       for (const channel of channels) {
         const row = next.channels[channel];
         byId(`${channel}-contact`).textContent = row.contact ? `at ${row.contact}` : '';
@@ -158,6 +168,7 @@ import { site } from '../lib/site';
         byId(`${channel}-send-status`).textContent = '';
         syncCodeArea(channel);
       }
+      syncOptions();
     }
 
     async function sendCode(channel: Channel) {
@@ -180,24 +191,21 @@ import { site } from '../lib/site';
 
     for (const channel of channels) {
       agree(channel).addEventListener('change', () => {
+        clearErrorBanner(errors);
         syncCodeArea(channel);
-        if (agree(channel).checked) {
-          manualAgree.checked = false;
-          byId('manual-box').classList.add('hidden');
-        }
+        syncOptions();
       });
       byId(`${channel}-send`).addEventListener('click', () => sendCode(channel));
     }
 
+    manualAgree.addEventListener('change', () => {
+      clearErrorBanner(errors);
+      syncOptions();
+    });
+
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       clearErrorBanner(errors);
-      if (!channels.some((channel) => agree(channel).checked) && !manualAgree.checked) {
-        byId('manual-box').classList.remove('hidden');
-        showFailure(new Error('Choose emails or texts. If you want neither, check the last box to agree to its terms.'));
-        manualAgree.focus();
-        return;
-      }
       for (const channel of channels) {
         if (agree(channel).checked && view?.channels[channel].needsCode && !codeInput(channel).value.trim()) {
           showFailure(
@@ -248,6 +256,7 @@ import { site } from '../lib/site';
         showFailure(err);
       } finally {
         setButtonBusy(submit, false);
+        syncOptions();
       }
     });
 

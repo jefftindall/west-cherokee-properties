@@ -240,7 +240,6 @@ export async function submitConsent(store, token, answers, { env = process.env, 
       wording: consentWording(channel, channel === 'sms' ? formatPhoneDisplay(to) : to),
     });
   }
-  if (!decisions.length) throw new ValidationError('We have no contact on file for you. Please call the office.');
   if (!decisions.some((row) => row.decision.startsWith('granted'))) {
     if (!answers.manualCheck) {
       throw new ValidationError('Choose emails or texts, or agree to check your balance and pay on time without them.');
