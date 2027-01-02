@@ -191,3 +191,12 @@ test('choosing no messages requires agreeing to check and pay without notices', 
   await submitConsent(store, token, { email: true, sms: false }, { env, now });
   assert.equal((await store.getPerson(person.id)).manualCheckStatus, '', 'choosing messages replaces it');
 });
+
+test('a renter with no usable channel can still accept the no-messages terms', async () => {
+  const { store, person } = await setup({ phone: '4045550100' });
+  const token = await linkToken(store, person);
+  const noTexts = { SITE_URL: env.SITE_URL };
+  const view = await submitConsent(store, token, { email: false, sms: false, manualCheck: true }, { env: noTexts, now });
+  assert.equal(view.manualCheck.accepted, true);
+  assert.equal((await store.getPerson(person.id)).smsConsentStatus, '');
+});

@@ -72,6 +72,12 @@ body {
   cursor: not-allowed;
 }
 
+.btn-primary:disabled:not(.is-busy),
+.btn-secondary:disabled:not(.is-busy) {
+  background: var(--color-line);
+  color: var(--color-muted);
+}
+
 .btn-secondary {
   display: inline-flex;
   align-items: center;

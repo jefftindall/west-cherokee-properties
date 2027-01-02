@@ -66,3 +66,15 @@ variable "manage_github_actions" {
   description = "When true, set repo-level AZURE_TF_* Actions variables (requires a local GH_TOKEN). GH_APP_* is set by scripts/register-wcp-github-app.mjs."
   default     = true
 }
+
+variable "email_sending_domain" {
+  type        = string
+  description = "Customer-managed domain that Azure Communication Services sends email from"
+  default     = "westcherokee.com"
+}
+
+variable "email_domain_verified" {
+  type        = bool
+  description = "Link the sending domain to the communication service. Pass false on the first apply, before the DNS records are verified."
+  default     = true
+}
