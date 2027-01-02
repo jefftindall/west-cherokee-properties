@@ -1,6 +1,7 @@
 import { sendStaffEmail } from './acsNotify.js';
 import { formatMoney } from './leaseTerms.js';
 import { sendStaffSms, sentConfigured } from './sentNotify.js';
+import { smsTemplate } from './smsTemplates.js';
 
 const HEADLINES = {
   refunded: 'Refund recorded',
@@ -40,7 +41,11 @@ export function buildPaymentAlert({ result, unit, person, siteUrl }) {
     plainText: [headline, `Amount: ${amount}`, person ? `Renter: ${person.displayName}` : '', where, outcome, detail, unmatched, link]
       .filter(Boolean)
       .join('\n'),
-    sms: `WCP: ${headline}, ${amount}.${unmatched ? ' Needs review.' : ''} ${link}`,
+    sms: smsTemplate('staff_payment_alert', {
+      headline: unmatched ? `${headline} (needs review)` : headline,
+      amount,
+      reference: unit?.id || 'no unit found',
+    }),
   };
 }
 
@@ -64,7 +69,7 @@ export async function alertStaffOfPaymentChange(
     return { sent: false, errors: [err instanceof Error ? err.name : 'unknown'] };
   }
   const sends = [sendEmail({ subject: alert.subject, plainText: alert.plainText, env })];
-  if (sentConfigured(env)) sends.push(sendSms({ text: alert.sms, env }));
+  if (sentConfigured(env)) sends.push(sendSms({ ...alert.sms, env }));
   const outcomes = await Promise.allSettled(sends);
   for (const outcome of outcomes) {
     if (outcome.status === 'rejected') errors.push(outcome.reason?.name || 'unknown');

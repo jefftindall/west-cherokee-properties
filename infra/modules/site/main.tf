@@ -84,26 +84,28 @@ resource "azurerm_static_web_app" "main" {
   }
 
   app_settings = {
-    SITE_URL                     = local.public_site_url
-    TURNSTILE_SECRET             = data.azurerm_key_vault_secret.turnstile_secret.value
-    CONTACT_NOTIFY_EMAIL         = data.azurerm_key_vault_secret.site_contact_email.value
-    ACS_CONNECTION_STRING        = data.azurerm_key_vault_secret.acs_connection_string.value
-    ACS_EMAIL_SENDER             = data.azurerm_key_vault_secret.acs_email_sender.value
-    SENT_API_KEY                 = data.azurerm_key_vault_secret.sent_api_key.value
-    ALERT_PHONE                  = data.azurerm_key_vault_secret.alert_phone.value
-    SENT_SANDBOX                 = var.environment == "prod" ? "false" : "true"
-    ALLOWED_USER_IDS             = data.azurerm_key_vault_secret.allowed_user_ids.value
-    AAD_CLIENT_ID                = azuread_application.swa.client_id
-    AAD_CLIENT_SECRET            = azuread_application_password.swa.value
-    SQL_CONNECTION_STRING        = azurerm_key_vault_secret.sql_connection_string.value
-    STRIPE_SECRET_KEY            = data.azurerm_key_vault_secret.stripe_secret_key.value
-    STRIPE_WEBHOOK_SECRET        = azurerm_key_vault_secret.stripe_webhook_secret.value
-    RENT_PAYMENTS_ENABLED        = var.rent_payments_enabled ? "true" : "false"
-    RENT_COMMUNICATIONS_ENABLED  = var.rent_communications_enabled ? "true" : "false"
-    RENT_COMMUNICATIONS_PREVIEW  = var.rent_communications_preview ? "true" : "false"
-    EXTERNAL_ID_CLIENT_ID        = data.azurerm_key_vault_secret.external_id_client_id.value
-    EXTERNAL_ID_CLIENT_SECRET    = data.azurerm_key_vault_secret.external_id_client_secret.value
-    APPINSIGHTS_CONNECTIONSTRING = azurerm_application_insights.main.connection_string
+    SITE_URL                    = local.public_site_url
+    TURNSTILE_SECRET            = data.azurerm_key_vault_secret.turnstile_secret.value
+    CONTACT_NOTIFY_EMAIL        = data.azurerm_key_vault_secret.site_contact_email.value
+    ACS_CONNECTION_STRING       = data.azurerm_key_vault_secret.acs_connection_string.value
+    ACS_EMAIL_SENDER            = data.azurerm_key_vault_secret.acs_email_sender.value
+    SENT_API_KEY                = data.azurerm_key_vault_secret.sent_api_key.value
+    ALERT_PHONE                 = data.azurerm_key_vault_secret.alert_phone.value
+    SENT_SANDBOX                = var.environment == "prod" ? "false" : "true"
+    TEXTS_ENABLED               = var.texts_enabled ? "true" : "false"
+    ALLOWED_USER_IDS            = data.azurerm_key_vault_secret.allowed_user_ids.value
+    AAD_CLIENT_ID               = azuread_application.swa.client_id
+    AAD_CLIENT_SECRET           = azuread_application_password.swa.value
+    SQL_CONNECTION_STRING       = azurerm_key_vault_secret.sql_connection_string.value
+    STRIPE_SECRET_KEY           = data.azurerm_key_vault_secret.stripe_secret_key.value
+    STRIPE_WEBHOOK_SECRET       = azurerm_key_vault_secret.stripe_webhook_secret.value
+    RENT_PAYMENTS_ENABLED       = var.rent_payments_enabled ? "true" : "false"
+    RENT_COMMUNICATIONS_ENABLED = var.rent_communications_enabled ? "true" : "false"
+    RENT_COMMUNICATIONS_PREVIEW = var.rent_communications_preview ? "true" : "false"
+    EXTERNAL_ID_CLIENT_ID       = data.azurerm_key_vault_secret.external_id_client_id.value
+    EXTERNAL_ID_CLIENT_SECRET   = data.azurerm_key_vault_secret.external_id_client_secret.value
+    # Functions reads this exact name; with another spelling the API sends no logs.
+    APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.main.connection_string
   }
 
   tags = local.tags

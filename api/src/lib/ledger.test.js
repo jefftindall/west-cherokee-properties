@@ -323,7 +323,7 @@ test('staff alert goes out by email and text, and a failed alert never throws', 
   const { lease } = await seedLease(store, 'alert');
   const sent = [];
   const result = { kind: 'dispute_withdrawn', amountCents: RENT, unmatchedCents: 500, leaseId: lease.id };
-  const env = { SENT_API_KEY: 'test', SITE_URL: 'https://example.com/' };
+  const env = { SENT_API_KEY: 'test', TEXTS_ENABLED: 'true', SITE_URL: 'https://example.com/' };
   const ok = await alertStaffOfPaymentChange(store, result, {
     env,
     sendEmail: async (row) => sent.push(row),
@@ -331,7 +331,12 @@ test('staff alert goes out by email and text, and a failed alert never throws', 
   });
   assert.equal(ok.sent, true);
   assert.match(sent[0].plainText, /Jordan[\s\S]*\$5\.00 could not be matched/);
-  assert.match(sent[1].text, /\$1,450\.00.*unitId=unit-124-w-cherokee-a/);
+  assert.equal(sent[1].template, 'wcp_staff_payment_alert');
+  assert.deepEqual(sent[1].parameters, {
+    headline: 'Disputed payment taken back (needs review)',
+    amount: '$1,450.00',
+    reference: 'unit-124-w-cherokee-a',
+  });
   const failed = await alertStaffOfPaymentChange(store, result, {
     env,
     sendEmail: async () => Promise.reject(new Error('down')),

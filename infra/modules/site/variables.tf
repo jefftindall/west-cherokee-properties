@@ -75,6 +75,12 @@ variable "rent_communications_enabled" {
   default = false
 }
 
+variable "texts_enabled" {
+  type        = bool
+  default     = false
+  description = "Switch for every text the site sends. Leave off in prod until texting is vetted in test and approved."
+}
+
 variable "rent_communications_preview" {
   type    = bool
   default = false
