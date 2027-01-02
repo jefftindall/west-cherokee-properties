@@ -2,7 +2,9 @@ import { toE164 } from './people.js';
 
 const SENT_MESSAGES_URL = 'https://api.sent.dm/v3/messages';
 
+/** Texts are switched on (TEXTS_ENABLED, off unless set) and the Sent key is real. */
 export function sentConfigured(env = process.env) {
+  if (String(env.TEXTS_ENABLED || '').trim().toLowerCase() !== 'true') return false;
   const key = String(env.SENT_API_KEY || '').trim();
   return Boolean(key && key !== 'REPLACE_ME');
 }
@@ -62,7 +64,7 @@ export async function sendSms({
   fetchImpl = fetch,
   statusDelayMs = STATUS_CHECK_DELAY_MS,
 }) {
-  if (!sentConfigured(env)) throw configError('Missing SENT_API_KEY');
+  if (!sentConfigured(env)) throw configError('Texts are off (TEXTS_ENABLED) or SENT_API_KEY is missing');
   if (!template) throw configError('Missing Sent template');
 
   const apiKey = String(env.SENT_API_KEY || '').trim();

@@ -95,8 +95,10 @@ export async function emailConsentRequest(
       subject: 'Please confirm how we may contact you',
       plainText:
         `Hi ${person.displayName},\n\n` +
-        'We are moving rent invoices, reminders, and account messages to our own website, and we would like to add text messages. ' +
-        'Please tell us whether we may email you, text you, or both:\n\n' +
+        'We are moving rent invoices, reminders, and account messages to our own website' +
+        (sentConfigured(env)
+          ? ', and we would like to add text messages. Please tell us whether we may email you, text you, or both:\n\n'
+          : '. Please tell us whether we may email them to you:\n\n') +
         `${url}\n\n` +
         `It takes about a minute. The link is only for you and works for ${CONSENT_LINK_DAYS} days. ` +
         'Saying no is fine and does not affect your lease.\n\n— West Cherokee Properties',
@@ -152,6 +154,9 @@ export async function sendConsentCode(
   const { request, person } = await openRequest(store, token, now);
   const to = contactValue(person, channel);
   if (!to) throw new ValidationError('We have no contact on file for that. Please call the office.');
+  if (!channelAvailable(person, channel, env)) {
+    throw new ValidationError('That option is not available right now. Please call the office.');
+  }
 
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const reserved = await store.reserveConsentCode({

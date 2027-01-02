@@ -3,10 +3,18 @@ import test from 'node:test';
 import { alertPhoneE164, sendSms, sendStaffSms, sendTenantSms, sentConfigured, sentSandbox } from './sentNotify.js';
 import { SMS_TEMPLATES, smsTemplate, templateVariables } from './smsTemplates.js';
 
-test('sentConfigured requires a real API key', () => {
-  assert.equal(sentConfigured({ SENT_API_KEY: '' }), false);
-  assert.equal(sentConfigured({ SENT_API_KEY: 'REPLACE_ME' }), false);
-  assert.equal(sentConfigured({ SENT_API_KEY: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' }), true);
+test('sentConfigured needs texts switched on and a real API key', () => {
+  const on = { TEXTS_ENABLED: 'true' };
+  assert.equal(sentConfigured({ ...on, SENT_API_KEY: '' }), false);
+  assert.equal(sentConfigured({ ...on, SENT_API_KEY: 'REPLACE_ME' }), false);
+  assert.equal(sentConfigured({ ...on, SENT_API_KEY: 'key-1' }), true);
+  assert.equal(sentConfigured({ SENT_API_KEY: 'key-1' }), false, 'off unless set');
+});
+
+test('no text leaves while texts are off', async () => {
+  const sent = fakeSent();
+  await assert.rejects(() => sendSms({ ...message, ...sent, env: { SENT_API_KEY: 'key-1' } }), /Texts are off/);
+  assert.equal(sent.calls.length, 0);
 });
 
 test('sentSandbox reads SENT_SANDBOX', () => {
@@ -34,7 +42,7 @@ const message = { to: '+14045550100', template: 'wcp_rent_balance', parameters: 
 
 test('sendSms sends a template, and sandbox skips the outcome check', async () => {
   const sent = fakeSent();
-  const result = await sendSms({ ...message, ...sent, env: { SENT_API_KEY: 'key-1', SENT_SANDBOX: 'true' } });
+  const result = await sendSms({ ...message, ...sent, env: { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key-1', SENT_SANDBOX: 'true' } });
   assert.equal(result.messageId, 'msg-1');
   assert.equal(result.sandbox, true);
   assert.equal(sent.calls.length, 1);
@@ -50,7 +58,7 @@ test('sendSms sends a template, and sandbox skips the outcome check', async () =
 
 test('sendSms reports the status Sent gives after accepting', async () => {
   const sent = fakeSent({ status: 'SENT' });
-  const result = await sendSms({ ...message, ...sent, env: { SENT_API_KEY: 'key-1' } });
+  const result = await sendSms({ ...message, ...sent, env: { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key-1' } });
   assert.equal(result.status, 'SENT');
   assert.equal(sent.calls[1].url, 'https://api.sent.dm/v3/messages/msg-1');
 });
@@ -58,7 +66,7 @@ test('sendSms reports the status Sent gives after accepting', async () => {
 test('an accepted text that Sent then blocks is an error', async () => {
   const sent = fakeSent({ status: 'BLOCKED', reason_code: 'BUSINESS_005' });
   await assert.rejects(
-    () => sendSms({ ...message, ...sent, env: { SENT_API_KEY: 'key-1' } }),
+    () => sendSms({ ...message, ...sent, env: { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key-1' } }),
     (err) => err.name === 'SentSendError' && /BLOCKED BUSINESS_005/.test(err.message),
   );
 });
@@ -69,19 +77,19 @@ test('an unreadable status does not fail the send', async () => {
     if (init.method !== 'POST') throw new Error('offline');
     return sent.fetchImpl(url, init);
   };
-  const result = await sendSms({ ...message, fetchImpl, statusDelayMs: 0, env: { SENT_API_KEY: 'key-1' } });
+  const result = await sendSms({ ...message, fetchImpl, statusDelayMs: 0, env: { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key-1' } });
   assert.equal(result.status, 'unknown');
 });
 
 test('preview goes to ALERT_PHONE and marks the name', async () => {
   const sent = fakeSent();
-  await sendSms({ ...message, ...sent, preview: true, env: { SENT_API_KEY: 'key-1', ALERT_PHONE: '4045550199' } });
+  await sendSms({ ...message, ...sent, preview: true, env: { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key-1', ALERT_PHONE: '4045550199' } });
   assert.deepEqual(sent.calls[0].body.to, ['+14045550199']);
   assert.equal(sent.calls[0].body.template.parameters.name, 'Jordan (TEST for +14045550100)');
 });
 
 test('sendTenantSms rejects invalid phone', async () => {
-  await assert.rejects(() => sendTenantSms({ ...message, to: '123', env: { SENT_API_KEY: 'key-1' } }), /valid US number/);
+  await assert.rejects(() => sendTenantSms({ ...message, to: '123', env: { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key-1' } }), /valid US number/);
 });
 
 test('sendStaffSms uses ALERT_PHONE', async () => {
@@ -89,7 +97,7 @@ test('sendStaffSms uses ALERT_PHONE', async () => {
   await sendStaffSms({
     ...smsTemplate('staff_inquiry', { name: 'Jo\nSmith', reference: 'r1' }),
     ...sent,
-    env: { SENT_API_KEY: 'key-1', ALERT_PHONE: '6785550100' },
+    env: { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key-1', ALERT_PHONE: '6785550100' },
   });
   assert.deepEqual(sent.calls[0].body.to, ['+16785550100']);
   assert.deepEqual(sent.calls[0].body.template.parameters, { name: 'Jo Smith', reference: 'r1' });
@@ -98,7 +106,7 @@ test('sendStaffSms uses ALERT_PHONE', async () => {
 test('sendSms includes the Sent error code on a refusal', async () => {
   const fetchImpl = async () => ({ ok: false, status: 404, json: async () => ({ error: { code: 'RESOURCE_002' } }) });
   await assert.rejects(
-    () => sendSms({ ...message, env: { SENT_API_KEY: 'key-1' }, fetchImpl }),
+    () => sendSms({ ...message, env: { TEXTS_ENABLED: 'true', SENT_API_KEY: 'key-1' }, fetchImpl }),
     (err) => err.name === 'SentSendError' && /404 RESOURCE_002/.test(err.message),
   );
 });

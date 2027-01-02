@@ -72,7 +72,7 @@ Terraform `lifecycle.ignore_changes = [value]` on these secrets: vault updates s
 | `ALERT-PHONE` | Staff SMS pager / SMS preview sink (E.164 or US 10-digit) | `--file` into `kv-wcp-shared` |
 | `ACS-CONNECTION-STRING` | Azure Communication Services | `--file` into `kv-wcp-shared` |
 | `ACS-EMAIL-SENDER` | ACS MailFrom address | `--file` into `kv-wcp-shared` |
-| `SENT-API-KEY` | Sent (sent.dm) API key of the West Cherokee Properties sender profile ([text-messages.md](text-messages.md)) | `--file` into `kv-wcp-shared` |
+| `SENT-API-KEY` | Sent (send.dm) API key for SMS | `--file` into `kv-wcp-shared` |
 | `ALLOWED-USER-IDS` | Workforce Entra object IDs (comma-separated) | `--file` into `kv-wcp-shared` |
 | `EXTERNAL-ID-CLIENT-ID` | External ID app registration | `--file` into `kv-wcp-shared` |
 | `EXTERNAL-ID-CLIENT-SECRET` | External ID app → new client secret | `--file` into `kv-wcp-shared` |

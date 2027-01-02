@@ -4,6 +4,7 @@ The site sends every text from a template approved in Sent. Free-form texts are 
 
 - **Wording and slugs:** `api/src/lib/smsTemplates.js`. Each entry must exist in Sent with the same slug, text, and variables.
 - **Sending:** `api/src/lib/sentNotify.js` checks the outcome about 3 seconds after each send. A blocked, filtered, or failed text counts as not sent, and the email still goes out.
+- **On/off switch:** `TEXTS_ENABLED` (Terraform `texts_enabled`) is on in staging and off in production. While off, no text is sent, staff alerts included, and the consent page offers email only. Turn it on in production only after Jeff approves texting.
 - **Preview:** texts go to `ALERT_PHONE`. Where the template has a name, it reads "Name (TEST for +1...)".
 
 ## One-time setup
