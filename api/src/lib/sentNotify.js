@@ -7,6 +7,10 @@ export function sentConfigured(env = process.env) {
   return Boolean(key && key !== 'REPLACE_ME');
 }
 
+export function sentSandbox(env = process.env) {
+  return String(env.SENT_SANDBOX || '').trim().toLowerCase() === 'true';
+}
+
 export function alertPhoneE164(env = process.env) {
   return toE164(env.ALERT_PHONE || '');
 }
@@ -70,11 +74,13 @@ export async function sendSms({
     preview && parameters.name
       ? { ...parameters, name: `${parameters.name} (TEST for ${intended})` }
       : parameters;
+  const sandbox = sentSandbox(env);
   const payload = {
     to: [recipient],
     channel: ['sms'],
     template: { slug: template, parameters: values },
   };
+  if (sandbox) payload.sandbox = true;
 
   let response;
   try {
@@ -93,10 +99,9 @@ export async function sendSms({
   }
 
   const messageId = json?.data?.recipients?.[0]?.message_id || null;
-  const status = messageId
-    ? await checkOutcome(messageId, { apiKey, fetchImpl, delayMs: statusDelayMs })
-    : 'unknown';
-  return { ok: true, to: recipient, intendedTo: intended, preview: Boolean(preview), messageId, status };
+  const status =
+    messageId && !sandbox ? await checkOutcome(messageId, { apiKey, fetchImpl, delayMs: statusDelayMs }) : 'unknown';
+  return { ok: true, to: recipient, intendedTo: intended, preview: Boolean(preview), messageId, status, sandbox };
 }
 
 export async function sendTenantSms({ to, ...message }) {
